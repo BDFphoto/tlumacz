@@ -338,129 +338,236 @@
     return '';
   }
 
+  function cleanApiKey(raw) {
+    return (raw || '').trim().replace(/\s+/g, '').replace(/^["']+|["']+$/g, '');
+  }
+
+  async function discoverBestAvailableModel(apiKey) {
+    const attempts = [
+      {
+        url: 'https://generativelanguage.googleapis.com/v1beta/models',
+        headers: { 'x-goog-api-key': apiKey }
+      },
+      {
+        url: `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+        headers: {}
+      }
+    ];
+
+    for (const req of attempts) {
+      try {
+        const res = await fetch(req.url, { method: 'GET', headers: req.headers });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const names = (data?.models || [])
+          .filter((m) => {
+            const methods = m?.supportedGenerationMethods || [];
+            return methods.length === 0 || methods.includes('generateContent');
+          })
+          .map((m) => String(m.name || '').replace(/^models\//, ''))
+          .filter(Boolean);
+
+        const preferred = [
+          'gemini-helium',
+          'gemini-3.5-flash-lite',
+          'gemini-4-neon',
+          'gemini-4-hydrogen',
+          'gemini-3.8-flash',
+          'gemini-3.6-flash',
+          'gemini-3-flash-preview',
+          'gemini-2.5-flash'
+        ];
+        for (const p of preferred) {
+          if (names.includes(p)) return p;
+        }
+        const anyGeminiText = names.find(
+          (n) => n.startsWith('gemini-') && !/tts|image|banana|embed|live|transcribe|veo|omni/i.test(n)
+        );
+        if (anyGeminiText) return anyGeminiText;
+      } catch (_) {}
+    }
+    return null;
+  }
+
   async function callGeminiInteractions(inputPrompt, usePreviousTurn = false) {
-    const apiKey = state.apiKey.trim();
+    const apiKey = cleanApiKey(state.apiKey);
     if (!apiKey) {
       openSettings();
       throw new Error('Wklej najpierw swój klucz Gemini API w ustawieniach.');
     }
 
-    const model = state.model || 'gemini-helium';
-    const thinkingLevel = model === 'gemini-4-neon' ? 'low' : 'minimal';
+    let model = state.model || 'gemini-helium';
     const sysPrompt = buildSystemInstruction(state.tone, state.customPrompt);
+    const errors = [];
 
-    // 1. Primary: Google AI Studio / Gemini Developer API (supports AQ.*, AIza*, and all modern key formats)
-    const interactionPayload = {
-      model,
-      system_instruction: sysPrompt,
-      input: inputPrompt,
-      generation_config: {
-        thinking_level: thinkingLevel
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: RESPONSE_SCHEMA
-      }
-    };
+    async function tryWithModel(targetModel) {
+      const thinkingLevel = /neon|carbon|hydrogen/i.test(targetModel) ? 'low' : 'minimal';
 
-    if (usePreviousTurn && state.lastInteractionId) {
-      interactionPayload.previous_interaction_id = state.lastInteractionId;
-    }
-
-    const interactionUrls = [
-      `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`,
-      `https://generativelanguage.googleapis.com/v1/interactions?key=${encodeURIComponent(apiKey)}`
-    ];
-
-    let lastErr = null;
-    for (const url of interactionUrls) {
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(interactionPayload)
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.id) state.lastInteractionId = data.id;
-          const rawText = extractInteractionText(data);
-          if (!rawText) throw new Error('Model zwrócił pustą odpowiedź.');
-          const parsed = JSON.parse(rawText);
-          if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
-            return parsed;
-          }
-        } else {
-          let errDetail = `HTTP ${res.status}`;
-          try {
-            const errJson = await res.json();
-            errDetail = errJson?.error?.message || errDetail;
-          } catch (_) {}
-          lastErr = new Error(errDetail);
+      // A) Modern Interactions API (first with x-goog-api-key header for AQ.* keys, then ?key= fallback)
+      const interactionPayload = {
+        model: targetModel,
+        system_instruction: sysPrompt,
+        input: inputPrompt,
+        generation_config: {
+          thinking_level: thinkingLevel
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: RESPONSE_SCHEMA
         }
-      } catch (fetchErr) {
-        lastErr = fetchErr;
+      };
+      if (usePreviousTurn && state.lastInteractionId) {
+        interactionPayload.previous_interaction_id = state.lastInteractionId;
       }
-    }
 
-    // 2. Fallback on Gemini Developer API: v1beta generateContent (same modern model, strict JSON schema)
-    const gcPayload = {
-      systemInstruction: { parts: [{ text: sysPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: inputPrompt }] }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA
-      }
-    };
+      const interactionAttempts = [
+        {
+          label: 'Interactions(header)',
+          url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }
+        },
+        {
+          label: 'Interactions(query)',
+          url: `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`,
+          headers: { 'Content-Type': 'application/json' }
+        }
+      ];
 
-    try {
-      const gcUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const gcRes = await fetch(gcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(gcPayload)
-      });
-
-      if (gcRes.ok) {
-        const gcData = await gcRes.json();
-        const gcText = (gcData?.candidates?.[0]?.content?.parts || [])
-          .map((p) => p?.text || '')
-          .join('')
-          .trim();
-        if (gcText) return JSON.parse(gcText);
-      } else {
-        let errDetail = `HTTP ${gcRes.status}`;
+      for (const att of interactionAttempts) {
         try {
-          const errJson = await gcRes.json();
-          errDetail = errJson?.error?.message || errDetail;
-        } catch (_) {}
-        lastErr = new Error(errDetail);
+          const res = await fetch(att.url, {
+            method: 'POST',
+            headers: att.headers,
+            body: JSON.stringify(interactionPayload)
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.id) state.lastInteractionId = data.id;
+            const rawText = extractInteractionText(data);
+            if (rawText) {
+              const parsed = JSON.parse(rawText);
+              if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
+                return parsed;
+              }
+            }
+          } else {
+            let msg = `HTTP ${res.status}`;
+            try {
+              const j = await res.json();
+              msg = j?.error?.message || msg;
+            } catch (_) {}
+            errors.push(`${att.label}: ${msg}`);
+          }
+        } catch (e) {
+          errors.push(`${att.label}: ${e.message}`);
+        }
       }
-    } catch (gcErr) {
-      lastErr = gcErr;
+
+      // B) Standard v1beta generateContent endpoint (header first for AQ.* keys, then ?key=)
+      const gcPayload = {
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: inputPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA
+        }
+      };
+
+      const gcAttempts = [
+        {
+          label: 'Generate(header)',
+          url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }
+        },
+        {
+          label: 'Generate(query)',
+          url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          headers: { 'Content-Type': 'application/json' }
+        }
+      ];
+
+      for (const att of gcAttempts) {
+        try {
+          const res = await fetch(att.url, {
+            method: 'POST',
+            headers: att.headers,
+            body: JSON.stringify(gcPayload)
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const txt = (data?.candidates?.[0]?.content?.parts || [])
+              .map((p) => p?.text || '')
+              .join('')
+              .trim();
+            if (txt) {
+              const parsed = JSON.parse(txt);
+              if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
+                return parsed;
+              }
+            }
+          } else {
+            let msg = `HTTP ${res.status}`;
+            try {
+              const j = await res.json();
+              msg = j?.error?.message || msg;
+            } catch (_) {}
+            errors.push(`${att.label}: ${msg}`);
+          }
+        } catch (e) {
+          errors.push(`${att.label}: ${e.message}`);
+        }
+      }
+
+      // C) Vertex AI Express Mode endpoint (for Google Cloud AQ.* keys)
+      try {
+        const vRes = await fetch(
+          `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(gcPayload)
+          }
+        );
+        if (vRes.ok) {
+          const vData = await vRes.json();
+          const vTxt = (vData?.candidates?.[0]?.content?.parts || [])
+            .map((p) => p?.text || '')
+            .join('')
+            .trim();
+          if (vTxt) return JSON.parse(vTxt);
+        } else {
+          let msg = `HTTP ${vRes.status}`;
+          try {
+            const j = await vRes.json();
+            msg = j?.error?.message || msg;
+          } catch (_) {}
+          errors.push(`Vertex: ${msg}`);
+        }
+      } catch (e) {
+        errors.push(`Vertex: ${e.message}`);
+      }
+
+      return null;
     }
 
-    // 3. Final fallback for Vertex AI Express Mode keys if generativelanguage rejected the key
-    try {
-      const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const vRes = await fetch(vertexUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(gcPayload)
-      });
+    const firstTry = await tryWithModel(model);
+    if (firstTry) return firstTry;
 
-      if (vRes.ok) {
-        const vData = await vRes.json();
-        const vText = (vData?.candidates?.[0]?.content?.parts || [])
-          .map((p) => p?.text || '')
-          .join('')
-          .trim();
-        if (vText) return JSON.parse(vText);
+    // Auto-discover available model on this API key if the default model wasn't available
+    const discovered = await discoverBestAvailableModel(apiKey);
+    if (discovered && discovered !== model) {
+      const secondTry = await tryWithModel(discovered);
+      if (secondTry) {
+        state.model = discovered;
+        localStorage.setItem(STORAGE_KEYS.MODEL, discovered);
+        updateApiStatusUI();
+        return secondTry;
       }
-    } catch (_) {}
+    }
 
-    throw lastErr || new Error('Nie udało się połączyć z Gemini API. Sprawdź klucz i połączenie z internetem.');
+    const conciseErr = errors.find((e) => !/Load failed|Failed to fetch/i.test(e)) || errors[0] || 'Brak odpowiedzi z API';
+    throw new Error(`[v4] ${conciseErr}`);
   }
 
   // Heuristic quick badge preview while typing
@@ -933,7 +1040,8 @@
     });
 
     el.saveSettingsBtn.addEventListener('click', () => {
-      state.apiKey = el.apiKeyInput.value.trim();
+      state.apiKey = cleanApiKey(el.apiKeyInput.value);
+      el.apiKeyInput.value = state.apiKey;
       state.model = el.modelSelect.value;
       state.customPrompt = el.customPromptInput.value.trim();
       localStorage.setItem(STORAGE_KEYS.API_KEY, state.apiKey);
@@ -945,7 +1053,8 @@
     });
 
     el.testApiBtn.addEventListener('click', async () => {
-      state.apiKey = el.apiKeyInput.value.trim();
+      state.apiKey = cleanApiKey(el.apiKeyInput.value);
+      el.apiKeyInput.value = state.apiKey;
       state.model = el.modelSelect.value;
       el.apiTestStatus.classList.remove('hidden');
       el.apiTestStatus.textContent = '⏳ Sprawdzam połączenie z Gemini...';
@@ -1112,7 +1221,10 @@
 
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        navigator.serviceWorker
+          .register('./sw.js?v=4')
+          .then((reg) => reg.update())
+          .catch(() => {});
       });
     }
   }
