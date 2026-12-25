@@ -347,72 +347,149 @@
 
     const model = state.model || 'gemini-helium';
     const thinkingLevel = model === 'gemini-4-neon' ? 'low' : 'minimal';
+    const sysPrompt = buildSystemInstruction(state.tone, state.customPrompt);
+    const isVertexExpressKey = apiKey.startsWith('AQ.');
 
-    const payload = {
-      model,
-      system_instruction: buildSystemInstruction(state.tone, state.customPrompt),
-      input: inputPrompt,
-      generation_config: {
-        thinking_level: thinkingLevel
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: RESPONSE_SCHEMA
+    // 1. Standard Google AI Studio keys (AIzaSy...) -> Gemini Interactions API (CORS-clean headers)
+    if (!isVertexExpressKey) {
+      const interactionPayload = {
+        model,
+        system_instruction: sysPrompt,
+        input: inputPrompt,
+        generation_config: {
+          thinking_level: thinkingLevel
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: RESPONSE_SCHEMA
+        }
+      };
+
+      if (usePreviousTurn && state.lastInteractionId) {
+        interactionPayload.previous_interaction_id = state.lastInteractionId;
+      }
+
+      const interactionUrls = [
+        `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1/interactions?key=${encodeURIComponent(apiKey)}`
+      ];
+
+      let lastErr = null;
+      for (const url of interactionUrls) {
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(interactionPayload)
+          });
+
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.id) state.lastInteractionId = data.id;
+            const rawText = extractInteractionText(data);
+            if (!rawText) throw new Error('Model zwrócił pustą odpowiedź.');
+            const parsed = JSON.parse(rawText);
+            if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
+              return parsed;
+            }
+          } else {
+            let errDetail = `HTTP ${res.status}`;
+            try {
+              const errJson = await res.json();
+              errDetail = errJson?.error?.message || errDetail;
+            } catch (_) {}
+            lastErr = new Error(errDetail);
+            if (res.status === 400 || res.status === 401 || res.status === 403) {
+              // If auth error, break right away
+              if (res.status === 401 || res.status === 403) throw lastErr;
+            }
+          }
+        } catch (fetchErr) {
+          lastErr = fetchErr;
+          if (/API key not valid|PERMISSION_DENIED|UNAUTHENTICATED/i.test(fetchErr.message || '')) {
+            throw fetchErr;
+          }
+        }
+      }
+
+      // Browser-CORS fallback via v1beta generateContent on the same modern model
+      const gcUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const gcPayload = {
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: inputPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA
+        }
+      };
+
+      const gcRes = await fetch(gcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(gcPayload)
+      });
+
+      if (!gcRes.ok) {
+        let errDetail = lastErr?.message || `HTTP ${gcRes.status}`;
+        try {
+          const errJson = await gcRes.json();
+          errDetail = errJson?.error?.message || errDetail;
+        } catch (_) {}
+        throw new Error(errDetail);
+      }
+
+      const gcData = await gcRes.json();
+      const gcText = (gcData?.candidates?.[0]?.content?.parts || [])
+        .map((p) => p?.text || '')
+        .join('')
+        .trim();
+      if (!gcText) throw new Error('Model zwrócił pustą odpowiedź.');
+      return JSON.parse(gcText);
+    }
+
+    // 2. Vertex AI Express Mode keys (AQ....) fallback
+    const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const vertexPayload = {
+      systemInstruction: { parts: [{ text: sysPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: inputPrompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: RESPONSE_SCHEMA
       }
     };
 
-    if (usePreviousTurn && state.lastInteractionId) {
-      payload.previous_interaction_id = state.lastInteractionId;
-    }
-
-    const endpoints = [
-      'https://generativelanguage.googleapis.com/v1/interactions',
-      'https://generativelanguage.googleapis.com/v1beta/interactions'
-    ];
-
-    let lastErr = null;
-    for (let idx = 0; idx < endpoints.length; idx++) {
-      const url = endpoints[idx];
-      const res = await fetch(url, {
+    try {
+      const vRes = await fetch(vertexUrl, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'Api-Revision': '2026-05-20'
-        },
-        body: JSON.stringify(payload)
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(vertexPayload)
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.id) {
-          state.lastInteractionId = data.id;
-        }
-        const rawText = extractInteractionText(data);
-        if (!rawText) {
-          throw new Error('Model zwrócił pustą odpowiedź.');
-        }
-        const parsed = JSON.parse(rawText);
-        if (!Array.isArray(parsed?.translations) || parsed.translations.length === 0) {
-          throw new Error('Nieprawidłowy format odpowiedzi z modelu.');
-        }
-        return parsed;
+      if (!vRes.ok) {
+        let errDetail = `HTTP ${vRes.status}`;
+        try {
+          const errJson = await vRes.json();
+          errDetail = errJson?.error?.message || errDetail;
+        } catch (_) {}
+        throw new Error(
+          `Klucz Vertex AI (AQ...) został odrzucony (${errDetail}). Utwórz w Google AI Studio nowy klucz zaczynający się od "AIzaSy...".`
+        );
       }
 
-      let errDetail = `HTTP ${res.status}`;
-      try {
-        const errJson = await res.json();
-        errDetail = errJson?.error?.message || errDetail;
-      } catch (_) {
-        // ignore JSON parse failure on error body
-      }
-      lastErr = new Error(errDetail);
-      // Only retry v1beta if v1 returned 404
-      if (res.status !== 404) break;
+      const vData = await vRes.json();
+      const vText = (vData?.candidates?.[0]?.content?.parts || [])
+        .map((p) => p?.text || '')
+        .join('')
+        .trim();
+      if (!vText) throw new Error('Pusta odpowiedź z Vertex AI.');
+      return JSON.parse(vText);
+    } catch (err) {
+      if (err.message && err.message.includes('AIzaSy')) throw err;
+      throw new Error(
+        'Klucz zaczynający się od "AQ." pochodzi z Vertex AI Express Mode i nie działa bezpośrednio w przeglądarce lub wygasł. Kliknij "Create API key" w Google AI Studio, aby pobrać klucz zaczynający się od "AIzaSy...".'
+      );
     }
-
-    throw lastErr || new Error('Błąd połączenia z Gemini API.');
   }
 
   // Heuristic quick badge preview while typing
