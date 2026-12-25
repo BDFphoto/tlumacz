@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Tłumacz • PL ⇄ NO ⇄ EN</title>
+
+  <!-- iOS / iPhone 18 Pro Standalone PWA Meta -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#090b10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Tłumacz">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="Naturalny tłumacz polsko-norwesko-angielski w stylu czatu Gemini Tłumacz z historią i szybkim kopiowaniem.">
+
+  <!-- Icons -->
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header respecting Dynamic Island / Safe Area -->
+    <header class="top-bar">
+      <div class="brand">
+        <img src="icon.svg" alt="Tłumacz" class="brand-icon">
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>Tłumacz</h1>
+            <span class="model-pill" id="activeModelBadge">Helium</span>
+          </div>
+          <p class="brand-sub">🇵🇱 Polski • 🇳🇴 Norweski • 🇬🇧 Angielski</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="themeBtn" class="icon-btn" type="button" aria-label="Zmień motyw" title="Jasny / Ciemny">
+          <svg id="themeIconSun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="themeIconMoon" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn settings-trigger" type="button" aria-label="Ustawienia API" title="Ustawienia">
+          <span class="api-dot" id="apiStatusDot"></span>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="viewport">
+      <!-- TAB 1: TRANSLATOR -->
+      <section id="tab-translate" class="tab-panel active">
+        <!-- Missing API Key Banner (shown only until configured) -->
+        <div id="apiSetupBanner" class="setup-banner hidden">
+          <div class="setup-banner-text">
+            <strong>Dodaj klucz Gemini API</strong>
+            <span>Aby tłumaczyć na żywo przez Gemini Helium, wklej swój klucz w ustawieniach (zapisywany tylko w tym iPhonie).</span>
+          </div>
+          <button id="openSetupBtn" class="setup-banner-btn" type="button">Skonfiguruj</button>
+        </div>
+
+        <!-- Tone / Style Chips -->
+        <div class="tone-bar" role="radiogroup" aria-label="Styl tłumaczenia">
+          <button class="tone-chip active" data-tone="natural" type="button">
+            <span>✨ Naturalny</span>
+          </button>
+          <button class="tone-chip" data-tone="formal" type="button">
+            <span>💼 Praca / Oficjalny</span>
+          </button>
+          <button class="tone-chip" data-tone="casual" type="button">
+            <span>💬 Luźny SMS</span>
+          </button>
+        </div>
+
+        <!-- Input Composer Card -->
+        <div class="composer-card">
+          <div class="composer-top">
+            <span class="detected-badge" id="detectedLangBadge">Auto: PL / NO / EN</span>
+            <div class="composer-tools">
+              <button id="pasteBtn" class="mini-tool-btn" type="button" title="Wklej ze schowka">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                  <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+                </svg>
+                <span>Wklej</span>
+              </button>
+              <button id="clearInputBtn" class="mini-tool-btn hidden" type="button" title="Wyczyść pole">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+                <span>Wyczyść</span>
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            id="sourceInput"
+            class="source-textarea"
+            rows="3"
+            placeholder="Wpisz lub wklej wiadomość po polsku, norwesku albo angielsku..."
+            autocapitalize="sentences"
+            autocomplete="off"
+            spellcheck="true"
+          ></textarea>
+
+          <div class="composer-bottom">
+            <span class="char-counter" id="charCounter">0 zn.</span>
+            <button id="translateBtn" class="primary-translate-btn" type="button">
+              <span class="btn-label" id="translateBtnLabel">Tłumacz</span>
+              <svg id="translateBtnIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+                <polyline points="12 5 19 12 12 19"></polyline>
+              </svg>
+              <span id="translateSpinner" class="spinner hidden"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Error Box -->
+        <div id="errorBox" class="error-box hidden" role="alert"></div>
+
+        <!-- Loading Skeleton -->
+        <div id="loadingSkeleton" class="skeleton-stack hidden" aria-hidden="true">
+          <div class="skeleton-card">
+            <div class="sk-line sk-short"></div>
+            <div class="sk-line sk-long"></div>
+            <div class="sk-line sk-med"></div>
+          </div>
+          <div class="skeleton-card">
+            <div class="sk-line sk-short"></div>
+            <div class="sk-line sk-long"></div>
+            <div class="sk-line sk-med"></div>
+          </div>
+        </div>
+
+        <!-- Results Container -->
+        <div id="resultsSection" class="results-section">
+          <div class="results-header" id="resultsHeader">
+            <div class="results-meta">
+              <span id="resultsSourceTag" class="results-source-tag">Przykład z czatu „Tłumacz”</span>
+            </div>
+            <div class="results-header-actions">
+              <button id="favCurrentBtn" class="ghost-action-btn" type="button" title="Zapisz w ulubionych">
+                <svg id="favCurrentIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                </svg>
+              </button>
+              <button id="copyBothBtn" class="ghost-action-btn" type="button" title="Skopiuj oba tłumaczenia naraz">
+                <span>Kopiuj oba</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Dynamic Translation Cards (NO / EN / PL) -->
+          <div id="cardsContainer" class="cards-container"></div>
+
+          <!-- Follow-up Chat Refinement ("Doprecyzuj jak w czacie Gemini") -->
+          <div id="refineBar" class="refine-bar">
+            <input
+              id="refineInput"
+              type="text"
+              class="refine-input"
+              placeholder="Popraw jak w czacie (np. „bardziej oficjalnie”, „liczba pojedyncza”)..."
+            >
+            <button id="refineBtn" class="refine-btn" type="button" aria-label="Wyślij poprawkę">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: HISTORY -->
+      <section id="tab-history" class="tab-panel">
+        <div class="history-controls">
+          <div class="search-box">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="historySearch" type="search" placeholder="Szukaj w historii (PL, NO, EN)...">
+          </div>
+
+          <div class="history-filter-row">
+            <div class="filter-pills">
+              <button class="filter-pill active" data-filter="all" type="button">Wszystkie <span id="countAll">0</span></button>
+              <button class="filter-pill" data-filter="fav" type="button">★ Ulubione <span id="countFav">0</span></button>
+            </div>
+            <button id="clearHistoryBtn" class="danger-text-btn" type="button">Wyczyść</button>
+          </div>
+        </div>
+
+        <div id="historyList" class="history-list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation (iPhone Thumb Zone) -->
+    <nav class="bottom-nav" aria-label="Nawigacja">
+      <button class="nav-tab active" data-tab="translate" type="button">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m5 8 6 6"></path>
+          <path d="m4 14 6-6 2-3"></path>
+          <path d="M2 5h12"></path>
+          <path d="M7 2h1"></path>
+          <path d="m22 22-5-10-5 10"></path>
+          <path d="M14 18h6"></path>
+        </svg>
+        <span>Tłumacz</span>
+      </button>
+      <button class="nav-tab" data-tab="history" type="button">
+        <div class="nav-icon-wrap">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span id="historyBadge" class="nav-badge">0</span>
+        </div>
+        <span>Historia</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-header">
+        <h2 id="settingsTitle">Ustawienia Tłumacza</h2>
+        <button id="closeSettingsBtn" class="icon-btn" type="button" aria-label="Zamknij">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field-group">
+          <label for="apiKeyInput">Klucz Gemini API (Google AI Studio)</label>
+          <div class="key-input-row">
+            <input id="apiKeyInput" type="password" placeholder="AIzaSy..." autocomplete="off" spellcheck="false">
+            <button id="toggleKeyVisBtn" class="mini-tool-btn" type="button">Pokaż</button>
+          </div>
+          <p class="field-hint">
+            Klucz jest zapisywany <strong>wyłącznie lokalnie w pamięci Twojego iPhone'a</strong>. Darmowy lub płatny klucz pobierzesz z
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.
+          </p>
+        </div>
+
+        <div class="field-group">
+          <label for="modelSelect">Model Gemini</label>
+          <select id="modelSelect" class="sheet-select">
+            <option value="gemini-helium">Gemini Helium (Zalecany — jak w Twoim czacie)</option>
+            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Ultraszybki i lekki)</option>
+            <option value="gemini-4-neon">Gemini 4 Neon (Najwyższa precyzja językowa)</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="customPromptInput">Dodatkowe własne wskazówki (opcjonalnie)</label>
+          <textarea
+            id="customPromptInput"
+            class="sheet-textarea"
+            rows="2"
+            placeholder="Np. Mieszkam w Oslo, używaj naturalnego norweskiego Bokmål..."
+          ></textarea>
+        </div>
+
+        <div class="modal-actions-row">
+          <button id="testApiBtn" class="secondary-sheet-btn" type="button">Testuj połączenie</button>
+          <button id="saveSettingsBtn" class="primary-sheet-btn" type="button">Zapisz ustawienia</button>
+        </div>
+        <div id="apiTestStatus" class="api-test-status hidden"></div>
+
+        <hr class="sheet-divider">
+
+        <div class="field-group">
+          <label>Kopia zapasowa historii tłumaczeń</label>
+          <div class="backup-row">
+            <button id="exportHistoryBtn" class="secondary-sheet-btn" type="button">Eksportuj JSON</button>
+            <label class="secondary-sheet-btn file-label-btn">
+              <span>Importuj JSON</span>
+              <input id="importHistoryInput" type="file" accept="application/json,.json" class="hidden">
+            </label>
+          </div>
+        </div>
+
+        <div class="ios-install-tip">
+          <strong>📱 Instalacja na iPhone 18 Pro:</strong>
+          <span>Otwórz stronę w <strong>Safari</strong> → stuknij <strong>Udostępnij</strong> (⎋) na dole → wybierz <strong>„Do ekranu początkowego”</strong>.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
