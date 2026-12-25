@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tlumacz-helium-v1';
+const CACHE_NAME = 'tlumacz-helium-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -30,25 +30,23 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Never cache POST requests or Gemini API requests
+  // Never cache POST requests or Google API requests
   if (event.request.method !== 'GET' || url.hostname.includes('googleapis.com')) {
     return;
   }
 
+  // Network-first for own assets so updates land immediately on iPhone, offline fallback to cache
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(event.request).then((cached) => {
-        const networkFetch = fetch(event.request)
-          .then((res) => {
-            if (res && res.status === 200) {
-              const clone = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
+      fetch(event.request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request))
     );
   }
 });
