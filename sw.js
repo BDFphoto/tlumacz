@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tlumacz-helium-v4';
+const CACHE_NAME = 'tlumacz-editorial-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -30,12 +30,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Never cache POST requests or Google API requests
   if (event.request.method !== 'GET' || url.hostname.includes('googleapis.com')) {
     return;
   }
 
-  // Network-first for own assets so updates land immediately on iPhone, offline fallback to cache
+  // Network-first with ignoreSearch fallback for offline resilience
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(event.request)
@@ -46,7 +45,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(event.request))
+        .catch(() => caches.match(event.request, { ignoreSearch: true }))
     );
   }
 });

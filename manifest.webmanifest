@@ -1,13 +1,13 @@
 {
-  "name": "Tłumacz PL • NO • EN",
+  "name": "Tłumacz • PL · NO · EN",
   "short_name": "Tłumacz",
-  "description": "Naturalny tłumacz polsko-norwesko-angielski oparty o Gemini Helium z historią i szybkim kopiowaniem.",
+  "description": "Naturalny, błyskawiczny tłumacz polsko-norwesko-angielski w stylu Nordic Editorial.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#090b10",
-  "theme_color": "#090b10",
+  "background_color": "#F5F2EB",
+  "theme_color": "#F5F2EB",
   "lang": "pl",
   "icons": [
     {

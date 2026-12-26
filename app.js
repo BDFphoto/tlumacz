@@ -3,27 +3,33 @@
 
   const STORAGE_KEYS = {
     API_KEY: 'tlumacz_gemini_api_key_v1',
-    MODEL: 'tlumacz_gemini_model_v1',
+    MODEL_PREF: 'tlumacz_model_pref_v5',
+    FAST_ROUTE: 'tlumacz_fast_route_v5',
     CUSTOM_PROMPT: 'tlumacz_custom_prompt_v1',
-    THEME: 'tlumacz_theme_v1',
+    THEME: 'tlumacz_theme_v5',
     TONE: 'tlumacz_tone_v1',
     HISTORY: 'tlumacz_history_v1',
     SEEDED: 'tlumacz_seeded_v1'
   };
 
   const LANG_META = {
-    pl: { name: 'Polski', flag: '🇵🇱', tts: 'pl-PL', short: 'PL' },
-    no: { name: 'Norweski', flag: '🇳🇴', tts: 'nb-NO', short: 'NO' },
-    en: { name: 'Angielski', flag: '🇬🇧', tts: 'en-US', short: 'EN' }
+    pl: { name: 'Polski', eyebrow: 'POLSKI', short: 'PL', tts: 'pl-PL' },
+    no: { name: 'Norweski', eyebrow: 'NORSK BOKMÅL', short: 'NO', tts: 'nb-NO' },
+    en: { name: 'Angielski', eyebrow: 'ENGLISH', short: 'EN', tts: 'en-US' }
   };
 
-  const MODEL_LABELS = {
-    'gemini-helium': 'Helium',
-    'gemini-3.5-flash-lite': 'Flash-Lite',
-    'gemini-4-neon': 'Neon 4'
+  const TONE_LABELS = {
+    natural: 'Naturalny',
+    formal: 'Oficjalny',
+    casual: 'SMS'
   };
 
-  // Starter examples modeled directly after the user's Gemini "Tłumacz" chat
+  const TARGET_PAIRS = {
+    pl: ['no', 'en'],
+    no: ['pl', 'en'],
+    en: ['pl', 'no']
+  };
+
   const STARTER_EXAMPLES = [
     {
       id: 'seed-1',
@@ -32,6 +38,7 @@
       tone: 'natural',
       favorite: true,
       isStarter: true,
+      elapsedMs: 310,
       createdAt: Date.now() - 120000,
       translations: [
         {
@@ -55,6 +62,7 @@
       tone: 'natural',
       favorite: false,
       isStarter: true,
+      elapsedMs: 390,
       createdAt: Date.now() - 240000,
       translations: [
         {
@@ -78,12 +86,13 @@
       tone: 'natural',
       favorite: false,
       isStarter: true,
+      elapsedMs: 240,
       createdAt: Date.now() - 360000,
       translations: [
         {
           lang: 'no',
           text: 'Dill og persille',
-          note: 'Jeśli chodzi o korzeń pietruszki, to jest to persillerot.',
+          note: 'Jeśli chodzi o korzeń pietruszki, użyj: persillerot.',
           alternative: 'Dill og persillerot'
         },
         {
@@ -96,58 +105,56 @@
     }
   ];
 
-  // App State
   const state = {
-    apiKey: localStorage.getItem(STORAGE_KEYS.API_KEY) || '',
-    model: localStorage.getItem(STORAGE_KEYS.MODEL) || 'gemini-helium',
+    apiKey: cleanApiKey(localStorage.getItem(STORAGE_KEYS.API_KEY) || ''),
+    modelPref: localStorage.getItem(STORAGE_KEYS.MODEL_PREF) || 'fast',
     customPrompt: localStorage.getItem(STORAGE_KEYS.CUSTOM_PROMPT) || '',
-    theme: localStorage.getItem(STORAGE_KEYS.THEME) || 'dark',
+    theme: localStorage.getItem(STORAGE_KEYS.THEME) || 'light',
     tone: localStorage.getItem(STORAGE_KEYS.TONE) || 'natural',
     history: [],
     currentEntry: null,
-    lastInteractionId: null,
     historyFilter: 'all',
     historyQuery: '',
-    isTranslating: false
+    isTranslating: false,
+    activeAbort: null
   };
 
-  // DOM References
   const el = {
     html: document.documentElement,
-    activeModelBadge: document.getElementById('activeModelBadge'),
-    apiStatusDot: document.getElementById('apiStatusDot'),
-    apiSetupBanner: document.getElementById('apiSetupBanner'),
-    openSetupBtn: document.getElementById('openSetupBtn'),
+    metaThemeColor: document.getElementById('metaThemeColor'),
+    liveDot: document.getElementById('liveDot'),
+    speedBadge: document.getElementById('speedBadge'),
+    openHistoryBtn: document.getElementById('openHistoryBtn'),
+    historyCount: document.getElementById('historyCount'),
     themeBtn: document.getElementById('themeBtn'),
-    themeIconSun: document.getElementById('themeIconSun'),
-    themeIconMoon: document.getElementById('themeIconMoon'),
+    iconMoon: document.getElementById('iconMoon'),
+    iconSun: document.getElementById('iconSun'),
     settingsBtn: document.getElementById('settingsBtn'),
-    toneChips: document.querySelectorAll('.tone-chip'),
-    detectedLangBadge: document.getElementById('detectedLangBadge'),
-    pasteBtn: document.getElementById('pasteBtn'),
-    clearInputBtn: document.getElementById('clearInputBtn'),
-    sourceInput: document.getElementById('sourceInput'),
-    charCounter: document.getElementById('charCounter'),
-    translateBtn: document.getElementById('translateBtn'),
-    translateBtnLabel: document.getElementById('translateBtnLabel'),
-    translateBtnIcon: document.getElementById('translateBtnIcon'),
-    translateSpinner: document.getElementById('translateSpinner'),
-    errorBox: document.getElementById('errorBox'),
-    loadingSkeleton: document.getElementById('loadingSkeleton'),
-    resultsSection: document.getElementById('resultsSection'),
-    resultsSourceTag: document.getElementById('resultsSourceTag'),
+    apiStatusDot: document.getElementById('apiStatusDot'),
+    setupCallout: document.getElementById('setupCallout'),
+    openSetupBtn: document.getElementById('openSetupBtn'),
+    sourceWhisperRow: document.getElementById('sourceWhisperRow'),
+    sourceWhisperText: document.getElementById('sourceWhisperText'),
     favCurrentBtn: document.getElementById('favCurrentBtn'),
-    copyBothBtn: document.getElementById('copyBothBtn'),
-    cardsContainer: document.getElementById('cardsContainer'),
-    refineBar: document.getElementById('refineBar'),
+    favStarGlyph: document.getElementById('favStarGlyph'),
+    refineToggleBtn: document.getElementById('refineToggleBtn'),
+    refineStrip: document.getElementById('refineStrip'),
     refineInput: document.getElementById('refineInput'),
-    refineBtn: document.getElementById('refineBtn'),
-    navTabs: document.querySelectorAll('.nav-tab'),
-    tabTranslate: document.getElementById('tab-translate'),
-    tabHistory: document.getElementById('tab-history'),
-    historyBadge: document.getElementById('historyBadge'),
+    refineSendBtn: document.getElementById('refineSendBtn'),
+    errorNotice: document.getElementById('errorNotice'),
+    sheetsStack: document.getElementById('sheetsStack'),
+    toneBtns: document.querySelectorAll('.ed-tone'),
+    detectedHint: document.getElementById('detectedHint'),
+    pasteBtn: document.getElementById('pasteBtn'),
+    sourceInput: document.getElementById('sourceInput'),
+    clearBtn: document.getElementById('clearBtn'),
+    translateBtn: document.getElementById('translateBtn'),
+    sendArrowIcon: document.getElementById('sendArrowIcon'),
+    sendSpinner: document.getElementById('sendSpinner'),
+    historyDrawer: document.getElementById('historyDrawer'),
+    closeHistoryBtn: document.getElementById('closeHistoryBtn'),
     historySearch: document.getElementById('historySearch'),
-    filterPills: document.querySelectorAll('.filter-pill'),
+    filterBtns: document.querySelectorAll('.ed-filter'),
     countAll: document.getElementById('countAll'),
     countFav: document.getElementById('countFav'),
     clearHistoryBtn: document.getElementById('clearHistoryBtn'),
@@ -168,17 +175,25 @@
 
   let toastTimer = null;
 
+  function cleanApiKey(raw) {
+    return (raw || '').trim().replace(/\s+/g, '').replace(/^["']+|["']+$/g, '');
+  }
+
+  function keyFingerprint(key) {
+    if (!key) return '';
+    return `${key.slice(0, 6)}_${key.length}_${key.slice(-4)}`;
+  }
+
   function showToast(msg) {
     el.toast.textContent = msg;
     el.toast.classList.remove('hidden');
-    if (navigator.vibrate) navigator.vibrate(12);
+    if (navigator.vibrate) navigator.vibrate(10);
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      el.toast.classList.add('hidden');
-    }, 1800);
+    toastTimer = setTimeout(() => el.toast.classList.add('hidden'), 1500);
   }
 
-  async function copyToClipboard(text, btnToFlash = null, labelAfter = 'Skopiowano ✓') {
+  async function copyToClipboard(text, pillEl = null, sheetEl = null) {
+    if (!text) return;
     let ok = false;
     if (navigator.clipboard && window.isSecureContext) {
       try {
@@ -206,25 +221,32 @@
       document.body.removeChild(ta);
     }
 
-    if (ok) {
-      showToast('Skopiowano do schowka ✓');
-      if (btnToFlash) {
-        const prev = btnToFlash.innerHTML;
-        btnToFlash.classList.add('copied');
-        btnToFlash.textContent = labelAfter;
-        setTimeout(() => {
-          btnToFlash.classList.remove('copied');
-          btnToFlash.innerHTML = prev;
-        }, 1500);
-      }
-    } else {
+    if (!ok) {
       showToast('Nie udało się skopiować');
+      return;
+    }
+
+    if (navigator.vibrate) navigator.vibrate(12);
+
+    if (pillEl) {
+      const prev = pillEl.dataset.defaultLabel || pillEl.textContent;
+      pillEl.dataset.defaultLabel = prev;
+      pillEl.classList.add('copied');
+      pillEl.textContent = '✓ Skopiowano';
+      if (sheetEl) sheetEl.classList.add('copied-flash');
+      setTimeout(() => {
+        pillEl.classList.remove('copied');
+        pillEl.textContent = prev;
+        if (sheetEl) sheetEl.classList.remove('copied-flash');
+      }, 1350);
+    } else {
+      showToast('✓ Skopiowano do schowka');
     }
   }
 
   function speakText(text, langCode) {
     if (!('speechSynthesis' in window)) {
-      showToast('Syntezator mowy niedostępny');
+      showToast('Wymowa niedostępna');
       return;
     }
     window.speechSynthesis.cancel();
@@ -240,126 +262,186 @@
         await navigator.share({ text });
         return;
       } catch (_) {
-        // user cancelled share sheet
         return;
       }
     }
     await copyToClipboard(text);
   }
 
-  function buildSystemInstruction(tone, customNotes) {
-    const toneRules = {
-      natural: 'Styl: NATURALNY, ciepły, autentyczny, żywy język codzienny (dokładnie tak, jak rozmawiają i piszą wiadomości rodowici Norwegowie, Brytyjczycy/Amerykanie i Polacy).',
-      formal: 'Styl: UPRZEJMY I PROFESJONALNY (do pracy, klienta, urzędu lub oficjalnego maila w Norwegii / po angielsku / po polsku), ale nadal brzmiący naturalnie, bez sztucznej sztywności.',
-      casual: 'Styl: LUŹNY, zwięzły, konwersacyjny (jak szybki SMS / wiadomość na komunikatorze do znajomego).'
-    };
+  function guessSourceLang(text) {
+    const t = (text || '').trim().toLowerCase();
+    if (!t) return null;
+    if (/[ąćęłńóśźż]/.test(t) || /\b(dziękuję|dziekuje|cześć|czesc|proszę|prosze|życzę|zycze|jestem|czy|nie|tak|pozdrawiam|jutro|dzisiaj|będzie|bedzie)\b/.test(t)) {
+      return 'pl';
+    }
+    if (/[æøå]/.test(t) || /\b(takk|hei|jeg|det|ikke|og|for|med|ønsker|hilsen|skal|kan|har)\b/.test(t)) {
+      return 'no';
+    }
+    if (/\b(thank|thanks|hello|hi|please|would|you|the|and|with|wishing|regards|have|will)\b/.test(t)) {
+      return 'en';
+    }
+    return null;
+  }
 
-    let prompt = [
-      'Jesteś osobistym tłumaczem polsko-norwesko-angielskim użytkownika (jak jego dedykowany czat "Tłumacz").',
-      'ZASADY TŁUMACZENIA:',
-      '1. Tłumacz SENS, emocje, humor i intencję, a NIE słowo w słowo. Unikaj kalek językowych. Tekst musi brzmieć w 100% jak napisany przez native speakera.',
-      '2. Dla języka norweskiego używaj naturalnego, współczesnego Bokmål używanego na co dzień w Norwegii (np. "tusen takk for at du husket på oss", "ønsker dere alle en riktig god jul", naturalny szyk zdań).',
-      '3. Automatycznie i po cichu poprawiaj literówki, brakujące polskie znaki, podwójne spacje lub spacje przed przecinkami z tekstu wejściowego — nie wspominaj o błędach.',
-      '4. Zachowuj emotikony/emoji (np. 😍, 🎄) oraz imiona w naturalnych miejscach zdania.',
-      '5. Wykryj język wejściowy ("pl", "no" lub "en") i zwróć tłumaczenia na DWA POZOSTAŁE języki w dokładnie tej kolejności:',
-      '   - jeśli wejście to Polski ("pl") -> najpierw Norweski ("no"), potem Angielski ("en").',
-      '   - jeśli wejście to Norweski ("no") -> najpierw Polski ("pl"), potem Angielski ("en").',
-      '   - jeśli wejście to Angielski ("en") -> najpierw Polski ("pl"), potem Norweski ("no").',
-      '6. KRYTYCZNE DLA KOPIOWANIA: Pole "text" musi zawierać WYŁĄCZNIE czysty, gotowy do skopiowania i wysłania tekst tłumaczenia — BEZ nagłówków typu "Norweski:", BEZ cudzysłowów dookoła i BEZ żadnych nawiasów z wyjaśnieniami.',
-      '7. Jeśli słowo/zwrot jest wieloznaczny (np. "pietruszka" = nać persille vs korzeń persillerot), wyjaśnienie po polsku wpisz WYŁĄCZNIE w polu "note", a drugą wersję do skopiowania w polu "alternative". Gdy tekst jest jednoznaczny, zostaw "note": "" oraz "alternative": "".',
-      toneRules[tone] || toneRules.natural
+  function sizeClassForText(txt) {
+    const len = (txt || '').length;
+    if (len <= 52) return 'size-xl';
+    if (len <= 165) return 'size-lg';
+    return 'size-md';
+  }
+
+  // Compact, zero-bloat system instruction engineered for minimal TTFB & authentic naturalness
+  function buildFastSystemPrompt(tone, customNotes) {
+    const toneLine =
+      tone === 'formal'
+        ? 'Ton: uprzejmy, profesjonalny (praca/klient/mail), lecz naturalny.'
+        : tone === 'casual'
+          ? 'Ton: krótki, swobodny SMS do znajomego.'
+          : 'Ton: ciepły, bardzo naturalny język codzienny (jak rodowity Norweg, Anglik i Polak).';
+
+    let sys = [
+      'Jesteś błyskawicznym tłumaczem PL / NO (Bokmål) / EN.',
+      'tłumacz SENS, emocje i naturalne idiomy (zero kalek słowo w słowo). Po cichu naprawiaj literówki i interpunkcję. Zachowuj emoji i imiona.',
+      toneLine,
+      'Wykryj język wejścia (pl/no/en) i wypisz DWA pozostałe języki w tej kolejności:',
+      'pl -> NO potem EN | no -> PL potem EN | en -> PL potem NO.',
+      'FORMAT ODPOWIEDZI (bez markdownu, bez komentarzy wokół):',
+      'SRC:<pl|no|en>',
+      '===<KOD1>===',
+      '<czysty tekst gotowy do skopiowania i wysłania>',
+      '===<KOD2>===',
+      '<czysty tekst gotowy do skopiowania i wysłania>',
+      'Tylko przy istotnej wieloznaczności słowa dopisz pod tekstem danego języka osobne linie NOTE: <krótka wskazówka po polsku> oraz ALT: <drugi czysty wariant>.'
     ].join('\n');
 
     if (customNotes && customNotes.trim()) {
-      prompt += `\nDODATKOWE WSKAZÓWKI UŻYTKOWNIKA:\n${customNotes.trim()}`;
+      sys += `\nKontekst: ${customNotes.trim()}`;
     }
-    return prompt;
+    return sys;
   }
 
-  const RESPONSE_SCHEMA = {
-    type: 'object',
-    properties: {
-      detected_language: {
-        type: 'string',
-        enum: ['pl', 'no', 'en'],
-        description: 'Wykryty język tekstu wejściowego.'
-      },
-      translations: {
-        type: 'array',
-        description: 'Lista dwóch tłumaczeń na pozostałe języki.',
-        items: {
-          type: 'object',
-          properties: {
-            lang: {
-              type: 'string',
-              enum: ['no', 'en', 'pl']
-            },
-            text: {
-              type: 'string',
-              description: 'Czysty, gotowy do skopiowania i wklejenia tekst tłumaczenia bez żadnych komentarzy.'
-            },
-            note: {
-              type: 'string',
-              description: 'Krótka wskazówka po polsku tylko przy wieloznaczności; w przeciwnym razie pusty string.'
-            },
-            alternative: {
-              type: 'string',
-              description: 'Opcjonalny krótki wariant alternatywny gotowy do skopiowania; w przeciwnym razie pusty string.'
-            }
-          },
-          required: ['lang', 'text', 'note', 'alternative']
+  // Incremental parser that works both mid-stream (partial chunks) and at completion
+  function parseTaggedStream(rawText, fallbackSrc = 'pl') {
+    const cleaned = (rawText || '').replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/, '');
+    const srcMatch = cleaned.match(/SRC:\s*(pl|no|en)/i);
+    const detected = srcMatch ? srcMatch[1].toLowerCase() : fallbackSrc;
+
+    const blockRegex = /===\s*(NO|EN|PL)\s*===\s*\n?([\s\S]*?)(?=(?:===\s*(?:NO|EN|PL)\s*===)|$)/gi;
+    const translations = [];
+    let match;
+
+    while ((match = blockRegex.exec(cleaned)) !== null) {
+      const lang = match[1].toLowerCase();
+      const body = match[2] || '';
+      const lines = body.split('\n');
+      const mainLines = [];
+      let note = '';
+      let alternative = '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (/^NOTE:\s*/i.test(trimmed)) {
+          note = trimmed.replace(/^NOTE:\s*/i, '').trim();
+        } else if (/^ALT:\s*/i.test(trimmed)) {
+          alternative = trimmed.replace(/^ALT:\s*/i, '').trim();
+        } else if (!/^SRC:\s*(pl|no|en)$/i.test(trimmed)) {
+          mainLines.push(line);
         }
       }
-    },
-    required: ['detected_language', 'translations']
-  };
 
-  function extractInteractionText(data) {
-    if (typeof data?.output_text === 'string' && data.output_text.trim()) {
-      return data.output_text.trim();
+      const pureText = mainLines.join('\n').trim();
+      translations.push({ lang, text: pureText, note, alternative });
     }
-    const steps = Array.isArray(data?.steps) ? data.steps : [];
-    const chunks = [];
-    for (let i = steps.length - 1; i >= 0; i--) {
-      const step = steps[i];
-      if (step?.type === 'model_output' && Array.isArray(step.content)) {
-        const stepTexts = step.content
-          .filter((item) => item?.type === 'text' && typeof item.text === 'string')
-          .map((item) => item.text);
-        chunks.unshift(...stepTexts);
-      } else if (chunks.length > 0) {
-        break;
+
+    // Fallback safety if model ever emitted JSON instead of ===TAG=== blocks
+    if (translations.length === 0 && cleaned.trim().startsWith('{')) {
+      try {
+        const j = JSON.parse(cleaned);
+        if (Array.isArray(j?.translations)) {
+          return {
+            detected_language: j.detected_language || fallbackSrc,
+            translations: j.translations.map((t) => ({
+              lang: String(t.lang || 'no').toLowerCase(),
+              text: String(t.text || '').trim(),
+              note: String(t.note || '').trim(),
+              alternative: String(t.alternative || '').trim()
+            }))
+          };
+        }
+      } catch (_) {}
+    }
+
+    return { detected_language: detected, translations };
+  }
+
+  function buildThinkingConfig(modelName) {
+    if (/gemini-2\.5/i.test(modelName)) {
+      return { thinkingBudget: 0 };
+    }
+    if (/neon|carbon|hydrogen/i.test(modelName)) {
+      return { thinkingLevel: 'LOW' };
+    }
+    return { thinkingLevel: 'MINIMAL' };
+  }
+
+  function loadFastRoute(apiKey) {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.FAST_ROUTE);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        parsed.fp === keyFingerprint(apiKey) &&
+        parsed.pref === state.modelPref &&
+        parsed.model
+      ) {
+        return parsed;
       }
-    }
-    if (chunks.length > 0) return chunks.join('').trim();
-    if (Array.isArray(data?.outputs)) {
-      return data.outputs.map((o) => o?.text || '').join('').trim();
-    }
-    return '';
+    } catch (_) {}
+    return null;
   }
 
-  function cleanApiKey(raw) {
-    return (raw || '').trim().replace(/\s+/g, '').replace(/^["']+|["']+$/g, '');
+  function saveFastRoute(apiKey, route) {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.FAST_ROUTE,
+        JSON.stringify({
+          fp: keyFingerprint(apiKey),
+          pref: state.modelPref,
+          ...route
+        })
+      );
+    } catch (_) {}
   }
 
-  async function discoverBestAvailableModel(apiKey) {
-    const attempts = [
+  async function resolveFastRoute(apiKey, signal) {
+    const cached = loadFastRoute(apiKey);
+    if (cached) return cached;
+
+    // Discover enabled models once and cache!
+    const authModes = [
       {
+        authMode: 'header',
         url: 'https://generativelanguage.googleapis.com/v1beta/models',
         headers: { 'x-goog-api-key': apiKey }
       },
       {
+        authMode: 'query',
         url: `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
         headers: {}
       }
     ];
 
-    for (const req of attempts) {
+    for (const attempt of authModes) {
       try {
-        const res = await fetch(req.url, { method: 'GET', headers: req.headers });
+        const res = await fetch(attempt.url, {
+          method: 'GET',
+          headers: attempt.headers,
+          signal
+        });
         if (!res.ok) continue;
         const data = await res.json();
-        const names = (data?.models || [])
+        const available = (data?.models || [])
           .filter((m) => {
             const methods = m?.supportedGenerationMethods || [];
             return methods.length === 0 || methods.includes('generateContent');
@@ -367,359 +449,493 @@
           .map((m) => String(m.name || '').replace(/^models\//, ''))
           .filter(Boolean);
 
-        const preferred = [
-          'gemini-helium',
-          'gemini-3.5-flash-lite',
-          'gemini-4-neon',
-          'gemini-4-hydrogen',
-          'gemini-3.8-flash',
-          'gemini-3.6-flash',
-          'gemini-3-flash-preview',
-          'gemini-2.5-flash'
-        ];
-        for (const p of preferred) {
-          if (names.includes(p)) return p;
+        let priority;
+        if (state.modelPref === 'gemini-4-neon') {
+          priority = ['gemini-4-neon', 'gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+        } else if (state.modelPref === 'gemini-helium') {
+          priority = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+        } else {
+          // 'fast' default -> absolute lowest latency first!
+          priority = [
+            'gemini-3.5-flash-lite',
+            'gemini-3.1-flash-lite',
+            'gemini-helium',
+            'gemini-3.8-flash',
+            'gemini-3.6-flash',
+            'gemini-3-flash-preview',
+            'gemini-2.5-flash-lite',
+            'gemini-2.5-flash'
+          ];
         }
-        const anyGeminiText = names.find(
-          (n) => n.startsWith('gemini-') && !/tts|image|banana|embed|live|transcribe|veo|omni/i.test(n)
-        );
-        if (anyGeminiText) return anyGeminiText;
-      } catch (_) {}
+
+        let chosen = priority.find((p) => available.includes(p));
+        if (!chosen) {
+          chosen = available.find(
+            (n) => n.startsWith('gemini-') && !/tts|image|banana|embed|live|transcribe|veo|omni|robotics/i.test(n)
+          );
+        }
+
+        if (chosen) {
+          const route = {
+            model: chosen,
+            authMode: attempt.authMode,
+            useThinkingConfig: true
+          };
+          saveFastRoute(apiKey, route);
+          return route;
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+      }
     }
-    return null;
+
+    // Default optimistic direct route if /models wasn't reachable
+    return {
+      model: state.modelPref === 'fast' ? 'gemini-3.5-flash-lite' : state.modelPref,
+      authMode: 'header',
+      useThinkingConfig: true
+    };
   }
 
-  async function callGeminiInteractions(inputPrompt, usePreviousTurn = false) {
+  async function streamTranslation(userPrompt, onPartial, signal) {
     const apiKey = cleanApiKey(state.apiKey);
     if (!apiKey) {
       openSettings();
-      throw new Error('Wklej najpierw swój klucz Gemini API w ustawieniach.');
+      throw new Error('Dodaj najpierw klucz Gemini API w ustawieniach (⚙).');
     }
 
-    let model = state.model || 'gemini-helium';
-    const sysPrompt = buildSystemInstruction(state.tone, state.customPrompt);
-    const errors = [];
+    const t0 = performance.now();
+    let ttfbMs = null;
+    let route = await resolveFastRoute(apiKey, signal);
+    const sysPrompt = buildFastSystemPrompt(state.tone, state.customPrompt);
 
-    async function tryWithModel(targetModel) {
-      const thinkingLevel = /neon|carbon|hydrogen/i.test(targetModel) ? 'low' : 'minimal';
+    async function executeStream(activeRoute) {
+      const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeRoute.model)}:streamGenerateContent?alt=sse`;
+      const url =
+        activeRoute.authMode === 'query'
+          ? `${base}&key=${encodeURIComponent(apiKey)}`
+          : base;
 
-      // A) Modern Interactions API (first with x-goog-api-key header for AQ.* keys, then ?key= fallback)
-      const interactionPayload = {
-        model: targetModel,
-        system_instruction: sysPrompt,
-        input: inputPrompt,
-        generation_config: {
-          thinking_level: thinkingLevel
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: RESPONSE_SCHEMA
-        }
-      };
-      if (usePreviousTurn && state.lastInteractionId) {
-        interactionPayload.previous_interaction_id = state.lastInteractionId;
+      const headers =
+        activeRoute.authMode === 'query'
+          ? { 'Content-Type': 'application/json' }
+          : { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
+
+      const generationConfig = {};
+      if (activeRoute.useThinkingConfig) {
+        generationConfig.thinkingConfig = buildThinkingConfig(activeRoute.model);
       }
 
-      const interactionAttempts = [
-        {
-          label: 'Interactions(header)',
-          url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }
-        },
-        {
-          label: 'Interactions(query)',
-          url: `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(apiKey)}`,
-          headers: { 'Content-Type': 'application/json' }
-        }
-      ];
-
-      for (const att of interactionAttempts) {
-        try {
-          const res = await fetch(att.url, {
-            method: 'POST',
-            headers: att.headers,
-            body: JSON.stringify(interactionPayload)
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.id) state.lastInteractionId = data.id;
-            const rawText = extractInteractionText(data);
-            if (rawText) {
-              const parsed = JSON.parse(rawText);
-              if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
-                return parsed;
-              }
-            }
-          } else {
-            let msg = `HTTP ${res.status}`;
-            try {
-              const j = await res.json();
-              msg = j?.error?.message || msg;
-            } catch (_) {}
-            errors.push(`${att.label}: ${msg}`);
-          }
-        } catch (e) {
-          errors.push(`${att.label}: ${e.message}`);
-        }
-      }
-
-      // B) Standard v1beta generateContent endpoint (header first for AQ.* keys, then ?key=)
-      const gcPayload = {
+      const body = JSON.stringify({
         systemInstruction: { parts: [{ text: sysPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: inputPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: RESPONSE_SCHEMA
-        }
-      };
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig
+      });
 
-      const gcAttempts = [
-        {
-          label: 'Generate(header)',
-          url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }
-        },
-        {
-          label: 'Generate(query)',
-          url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          headers: { 'Content-Type': 'application/json' }
-        }
-      ];
+      const res = await fetch(url, { method: 'POST', headers, body, signal });
 
-      for (const att of gcAttempts) {
+      if (!res.ok) {
+        let errMsg = `HTTP ${res.status}`;
         try {
-          const res = await fetch(att.url, {
-            method: 'POST',
-            headers: att.headers,
-            body: JSON.stringify(gcPayload)
-          });
-          if (res.ok) {
-            const data = await res.json();
-            const txt = (data?.candidates?.[0]?.content?.parts || [])
-              .map((p) => p?.text || '')
-              .join('')
-              .trim();
-            if (txt) {
-              const parsed = JSON.parse(txt);
-              if (Array.isArray(parsed?.translations) && parsed.translations.length > 0) {
-                return parsed;
+          const errJson = await res.json();
+          errMsg = errJson?.error?.message || errMsg;
+        } catch (_) {}
+        const err = new Error(errMsg);
+        err.status = res.status;
+        throw err;
+      }
+
+      if (!res.body) {
+        const fullJson = await res.json();
+        const text = (fullJson?.candidates?.[0]?.content?.parts || [])
+          .map((p) => p?.text || '')
+          .join('');
+        ttfbMs = Math.round(performance.now() - t0);
+        return { raw: text, ttfbMs, totalMs: ttfbMs, model: activeRoute.model };
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let sseCarry = '';
+      let accumulated = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseCarry += decoder.decode(value, { stream: true });
+
+        const lines = sseCarry.split('\n');
+        sseCarry = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const chunkObj = JSON.parse(jsonStr);
+            const parts = chunkObj?.candidates?.[0]?.content?.parts || [];
+            for (const p of parts) {
+              if (p?.thought) continue;
+              if (typeof p?.text === 'string' && p.text) {
+                if (ttfbMs === null) {
+                  ttfbMs = Math.round(performance.now() - t0);
+                }
+                accumulated += p.text;
               }
             }
-          } else {
-            let msg = `HTTP ${res.status}`;
-            try {
-              const j = await res.json();
-              msg = j?.error?.message || msg;
-            } catch (_) {}
-            errors.push(`${att.label}: ${msg}`);
-          }
-        } catch (e) {
-          errors.push(`${att.label}: ${e.message}`);
-        }
-      }
-
-      // C) Vertex AI Express Mode endpoint (for Google Cloud AQ.* keys)
-      try {
-        const vRes = await fetch(
-          `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(gcPayload)
-          }
-        );
-        if (vRes.ok) {
-          const vData = await vRes.json();
-          const vTxt = (vData?.candidates?.[0]?.content?.parts || [])
-            .map((p) => p?.text || '')
-            .join('')
-            .trim();
-          if (vTxt) return JSON.parse(vTxt);
-        } else {
-          let msg = `HTTP ${vRes.status}`;
-          try {
-            const j = await vRes.json();
-            msg = j?.error?.message || msg;
+            if (accumulated && onPartial) {
+              onPartial(accumulated, ttfbMs);
+            }
           } catch (_) {}
-          errors.push(`Vertex: ${msg}`);
         }
-      } catch (e) {
-        errors.push(`Vertex: ${e.message}`);
       }
 
-      return null;
+      const totalMs = Math.round(performance.now() - t0);
+      return {
+        raw: accumulated,
+        ttfbMs: ttfbMs || totalMs,
+        totalMs,
+        model: activeRoute.model
+      };
     }
 
-    const firstTry = await tryWithModel(model);
-    if (firstTry) return firstTry;
+    try {
+      const out = await executeStream(route);
+      saveFastRoute(apiKey, route);
+      return out;
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
 
-    // Auto-discover available model on this API key if the default model wasn't available
-    const discovered = await discoverBestAvailableModel(apiKey);
-    if (discovered && discovered !== model) {
-      const secondTry = await tryWithModel(discovered);
-      if (secondTry) {
-        state.model = discovered;
-        localStorage.setItem(STORAGE_KEYS.MODEL, discovered);
-        updateApiStatusUI();
-        return secondTry;
+      // Automatic instant recovery if thinkingConfig wasn't accepted by a specific model variant
+      if (err.status === 400 && route.useThinkingConfig) {
+        route = { ...route, useThinkingConfig: false };
+        const out = await executeStream(route);
+        saveFastRoute(apiKey, route);
+        return out;
       }
-    }
 
-    const conciseErr = errors.find((e) => !/Load failed|Failed to fetch/i.test(e)) || errors[0] || 'Brak odpowiedzi z API';
-    throw new Error(`[v4] ${conciseErr}`);
-  }
-
-  // Heuristic quick badge preview while typing
-  function guessLanguage(text) {
-    const t = text.trim().toLowerCase();
-    if (!t) return 'Auto: PL / NO / EN';
-    if (/[ąćęłńóśźż]/.test(t) || /\b(dziękuję|cześć|proszę|życzę|jestem|czy|nie|tak|pozdrawiam)\b/.test(t)) {
-      return 'Wykryto: 🇵🇱 Polski → NO • EN';
-    }
-    if (/[æøå]/.test(t) || /\b(takk|hei|jeg|det|ikke|og|for|med|ønsker|hilsen)\b/.test(t)) {
-      return 'Wykryto: 🇳🇴 Norweski → PL • EN';
-    }
-    if (/\b(thank|thanks|hello|please|would|you|the|and|with|wishing|regards)\b/.test(t)) {
-      return 'Wykryto: 🇬🇧 Angielski → PL • NO';
-    }
-    return 'Auto: PL / NO / EN';
-  }
-
-  function autoResizeTextarea() {
-    const ta = el.sourceInput;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
-    const len = ta.value.length;
-    el.charCounter.textContent = `${len} zn.`;
-    el.clearInputBtn.classList.toggle('hidden', len === 0);
-    el.detectedLangBadge.textContent = guessLanguage(ta.value);
-  }
-
-  function setLoading(loading) {
-    state.isTranslating = loading;
-    el.translateBtn.disabled = loading;
-    el.refineBtn.disabled = loading;
-    el.translateBtnLabel.textContent = loading ? 'Tłumaczę...' : 'Tłumacz';
-    el.translateBtnIcon.classList.toggle('hidden', loading);
-    el.translateSpinner.classList.toggle('hidden', !loading);
-    el.loadingSkeleton.classList.toggle('hidden', !loading);
-    if (loading) {
-      el.errorBox.classList.add('hidden');
+      // Clear stale cached route and re-discover once
+      localStorage.removeItem(STORAGE_KEYS.FAST_ROUTE);
+      const freshRoute = await resolveFastRoute(apiKey, signal);
+      const out = await executeStream({ ...freshRoute, useThinkingConfig: false });
+      saveFastRoute(apiKey, { ...freshRoute, useThinkingConfig: false });
+      return out;
     }
   }
 
-  function showError(msg) {
-    el.errorBox.textContent = `⚠️ ${msg}`;
-    el.errorBox.classList.remove('hidden');
+  // Build / update Editorial Sheets cleanly without flicker during 60fps SSE streaming
+  function renderSheets(entry, streamingState = null) {
+    if (!entry) return;
+
+    el.sourceWhisperText.textContent = `„${entry.source}”`;
+    el.favCurrentBtn.classList.toggle('fav-on', Boolean(entry.favorite));
+    el.favStarGlyph.textContent = entry.favorite ? '★' : '☆';
+
+    const items = entry.translations || [];
+    const existingCards = el.sheetsStack.querySelectorAll('.ed-sheet');
+
+    // Re-use existing DOM cards during streaming if language slots match!
+    const sameSlots =
+      existingCards.length === items.length &&
+      items.every((it, idx) => existingCards[idx]?.dataset.lang === it.lang);
+
+    if (!sameSlots) {
+      el.sheetsStack.innerHTML = '';
+      items.forEach((item, index) => {
+        const meta = LANG_META[item.lang] || { name: item.lang.toUpperCase(), eyebrow: item.lang.toUpperCase(), short: item.lang.toUpperCase() };
+        const sheet = document.createElement('article');
+        sheet.className = `ed-sheet ${index === 0 ? 'primary-sheet' : 'secondary-sheet'}`;
+        sheet.dataset.lang = item.lang;
+
+        const top = document.createElement('div');
+        top.className = 'sheet-meta-top';
+
+        const langTag = document.createElement('span');
+        langTag.className = 'sheet-lang-tag';
+        langTag.textContent = meta.eyebrow;
+
+        const copyPill = document.createElement('span');
+        copyPill.className = 'copy-status-pill';
+        copyPill.textContent = 'Dotknij, by skopiować';
+
+        top.append(langTag, copyPill);
+
+        const body = document.createElement('div');
+        body.className = `sheet-translation-body ${sizeClassForText(item.text)}`;
+
+        const nuanceBox = document.createElement('div');
+        nuanceBox.className = 'sheet-nuance-box hidden';
+
+        const footer = document.createElement('div');
+        footer.className = 'sheet-footer';
+
+        const timingSpan = document.createElement('span');
+        timingSpan.className = 'sheet-timing-meta';
+
+        const tools = document.createElement('div');
+        tools.className = 'sheet-micro-tools';
+
+        const speakBtn = document.createElement('button');
+        speakBtn.type = 'button';
+        speakBtn.className = 'micro-tool-btn';
+        speakBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg><span>Wymowa</span>`;
+        speakBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const currentTxt = sheet.dataset.cleanText || '';
+          if (currentTxt) speakText(currentTxt, item.lang);
+        });
+
+        const shareBtn = document.createElement('button');
+        shareBtn.type = 'button';
+        shareBtn.className = 'micro-tool-btn';
+        shareBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg><span>Wyślij</span>`;
+        shareBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const currentTxt = sheet.dataset.cleanText || '';
+          if (currentTxt) shareText(currentTxt);
+        });
+
+        tools.append(speakBtn, shareBtn);
+        footer.append(timingSpan, tools);
+
+        sheet.append(top, body, nuanceBox, footer);
+
+        // Whole card 1-tap copy!
+        sheet.addEventListener('click', () => {
+          const currentTxt = sheet.dataset.cleanText || '';
+          if (!currentTxt) return;
+          copyToClipboard(currentTxt, copyPill, sheet);
+        });
+
+        el.sheetsStack.appendChild(sheet);
+      });
+    }
+
+    const cards = el.sheetsStack.querySelectorAll('.ed-sheet');
+    items.forEach((item, index) => {
+      const sheet = cards[index];
+      if (!sheet) return;
+      sheet.dataset.cleanText = item.text || '';
+
+      const body = sheet.querySelector('.sheet-translation-body');
+      body.className = `sheet-translation-body ${sizeClassForText(item.text)}`;
+      body.textContent = item.text || '';
+
+      if (streamingState && streamingState.activeSlot === index) {
+        const cursor = document.createElement('span');
+        cursor.className = 'stream-cursor';
+        body.appendChild(cursor);
+      }
+
+      const nuanceBox = sheet.querySelector('.sheet-nuance-box');
+      const hasNote = Boolean(item.note && item.note.trim());
+      const hasAlt = Boolean(item.alternative && item.alternative.trim());
+
+      if (!streamingState && (hasNote || hasAlt)) {
+        nuanceBox.classList.remove('hidden');
+        nuanceBox.innerHTML = '';
+        if (hasNote) {
+          const n = document.createElement('div');
+          n.className = 'sheet-note-line';
+          n.textContent = item.note.trim();
+          nuanceBox.appendChild(n);
+        }
+        if (hasAlt) {
+          const altRow = document.createElement('div');
+          altRow.className = 'sheet-alt-row';
+          const altCopy = document.createElement('span');
+          altCopy.className = 'sheet-alt-copy';
+          altCopy.textContent = item.alternative.trim();
+
+          const altBtn = document.createElement('button');
+          altBtn.type = 'button';
+          altBtn.className = 'sheet-alt-btn';
+          altBtn.textContent = 'Kopiuj wariant';
+          altBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            copyToClipboard(item.alternative.trim(), altBtn);
+          });
+
+          altRow.append(altCopy, altBtn);
+          nuanceBox.appendChild(altRow);
+        }
+      } else {
+        nuanceBox.classList.add('hidden');
+      }
+
+      const timingSpan = sheet.querySelector('.sheet-timing-meta');
+      const toneName = TONE_LABELS[entry.tone] || 'Naturalny';
+      if (streamingState) {
+        timingSpan.textContent = streamingState.ttfbMs
+          ? `${(streamingState.ttfbMs / 1000).toFixed(2)}s • strumieniowanie...`
+          : 'łączenie...';
+      } else if (entry.elapsedMs != null) {
+        timingSpan.textContent = `${(entry.elapsedMs / 1000).toFixed(2)}s • ${toneName}`;
+      } else {
+        timingSpan.textContent = toneName;
+      }
+    });
   }
 
-  function renderCurrentEntry() {
-    const entry = state.currentEntry;
-    if (!entry) {
-      el.resultsSection.classList.add('hidden');
+  function setBusyUI(busy) {
+    state.isTranslating = busy;
+    el.liveDot.classList.toggle('streaming', busy);
+    el.sendArrowIcon.classList.toggle('hidden', busy);
+    el.sendSpinner.classList.toggle('hidden', !busy);
+    if (busy) {
+      el.errorNotice.classList.add('hidden');
+    }
+  }
+
+  async function runTranslation(customRefineInstruction = '') {
+    const rawInput = el.sourceInput.value.trim();
+    const baseSource = customRefineInstruction && state.currentEntry ? state.currentEntry.source : rawInput;
+
+    if (!baseSource) {
+      el.sourceInput.focus();
+      showToast('Wpisz lub wklej wiadomość');
       return;
     }
-    el.resultsSection.classList.remove('hidden');
 
-    const srcMeta = LANG_META[entry.detected_language] || LANG_META.pl;
-    el.resultsSourceTag.textContent = entry.isStarter
-      ? `Przykład z Twojego czatu (${srcMeta.flag} ${srcMeta.name})`
-      : `Z języka: ${srcMeta.flag} ${srcMeta.name}`;
+    // Dismiss mobile keyboard immediately so both Editorial Sheets are visible for 1-tap copy!
+    el.sourceInput.blur();
+    el.refineInput.blur();
 
-    el.favCurrentBtn.classList.toggle('fav-active', Boolean(entry.favorite));
+    // Instant 0ms cache hit if exact same phrase + tone already exists in history (and not refining)
+    if (!customRefineInstruction) {
+      const cachedHit = state.history.find(
+        (h) =>
+          !h.isStarter &&
+          h.tone === state.tone &&
+          h.source.trim().toLowerCase() === baseSource.toLowerCase() &&
+          Array.isArray(h.translations) &&
+          h.translations.length >= 2
+      );
+      if (cachedHit) {
+        const instantEntry = { ...cachedHit, elapsedMs: 10 };
+        state.currentEntry = instantEntry;
+        el.speedBadge.textContent = '0.01s ⚡';
+        el.speedBadge.classList.add('fast');
+        renderSheets(instantEntry, null);
+        return;
+      }
+    }
 
-    el.cardsContainer.innerHTML = '';
-    entry.translations.forEach((item) => {
-      const meta = LANG_META[item.lang] || { name: item.lang.toUpperCase(), flag: '🌐', short: item.lang.toUpperCase() };
+    if (state.activeAbort) {
+      state.activeAbort.abort();
+    }
+    const abortCtrl = new AbortController();
+    state.activeAbort = abortCtrl;
 
-      const card = document.createElement('article');
-      card.className = 'trans-card';
-      card.dataset.lang = item.lang;
+    const guessedSrc = guessSourceLang(baseSource) || 'pl';
+    const predictedTargets = TARGET_PAIRS[guessedSrc] || ['no', 'en'];
 
-      const top = document.createElement('div');
-      top.className = 'card-top';
+    // Prepare immediate skeleton sheets with live blinking cursor (0ms perceived start!)
+    const liveEntry = {
+      id: `tr-${Date.now()}`,
+      source: baseSource,
+      detected_language: guessedSrc,
+      tone: state.tone,
+      favorite: false,
+      createdAt: Date.now(),
+      translations: predictedTargets.map((lang) => ({
+        lang,
+        text: '',
+        note: '',
+        alternative: ''
+      }))
+    };
 
-      const label = document.createElement('div');
-      label.className = 'lang-label';
-      label.innerHTML = `<span class="lang-flag">${meta.flag}</span><span>${meta.name}</span>`;
+    state.currentEntry = liveEntry;
+    setBusyUI(true);
+    renderSheets(liveEntry, { activeSlot: 0, ttfbMs: null });
 
-      const actions = document.createElement('div');
-      actions.className = 'card-actions';
+    const userPrompt = customRefineInstruction
+      ? `Tekst: ${baseSource}\nDotychczasowe tłumaczenie: ${JSON.stringify(state.currentEntry.translations)}\nZmień zgodnie z prośbą: ${customRefineInstruction}`
+      : baseSource;
 
-      // Speak button
-      const speakBtn = document.createElement('button');
-      speakBtn.type = 'button';
-      speakBtn.className = 'round-action-btn';
-      speakBtn.title = 'Odsłuchaj wymowę';
-      speakBtn.setAttribute('aria-label', `Odsłuchaj (${meta.name})`);
-      speakBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>`;
-      speakBtn.addEventListener('click', () => speakText(item.text, item.lang));
+    let rafPending = false;
+    let latestRaw = '';
+    let latestTtfb = null;
 
-      // Native iOS Share button
-      const shareBtn = document.createElement('button');
-      shareBtn.type = 'button';
-      shareBtn.className = 'round-action-btn';
-      shareBtn.title = 'Wyślij / Udostępnij';
-      shareBtn.setAttribute('aria-label', `Udostępnij (${meta.name})`);
-      shareBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>`;
-      shareBtn.addEventListener('click', () => shareText(item.text));
+    const flushPartial = () => {
+      rafPending = false;
+      if (!state.isTranslating) return;
+      const parsed = parseTaggedStream(latestRaw, guessedSrc);
+      const targets = TARGET_PAIRS[parsed.detected_language] || predictedTargets;
 
-      // Primary 1-Tap Copy button
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'copy-main-btn';
-      copyBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg><span>Kopiuj ${meta.short}</span>`;
-      copyBtn.addEventListener('click', () => copyToClipboard(item.text, copyBtn));
+      liveEntry.detected_language = parsed.detected_language;
+      liveEntry.translations = targets.map((tLang) => {
+        const found = parsed.translations.find((x) => x.lang === tLang);
+        return found || { lang: tLang, text: '', note: '', alternative: '' };
+      });
 
-      actions.append(speakBtn, shareBtn, copyBtn);
-      top.append(label, actions);
+      const activeSlot = parsed.translations.length >= 2 ? 1 : 0;
+      if (latestTtfb) {
+        el.speedBadge.textContent = `${(latestTtfb / 1000).toFixed(2)}s`;
+        el.speedBadge.classList.add('fast');
+      }
+      renderSheets(liveEntry, { activeSlot, ttfbMs: latestTtfb });
+    };
 
-      // Pure translation text (tapping text also copies!)
-      const textDiv = document.createElement('div');
-      textDiv.className = 'trans-text';
-      textDiv.title = 'Stuknij, aby skopiować tekst';
-      textDiv.textContent = item.text;
-      textDiv.addEventListener('click', () => copyToClipboard(item.text, copyBtn));
+    try {
+      const result = await streamTranslation(
+        userPrompt,
+        (partialText, ttfb) => {
+          latestRaw = partialText;
+          latestTtfb = ttfb;
+          if (!rafPending) {
+            rafPending = true;
+            requestAnimationFrame(flushPartial);
+          }
+        },
+        abortCtrl.signal
+      );
 
-      card.append(top, textDiv);
-
-      // Optional nuance note (kept separate so Copy never includes Polish commentary!)
-      if (item.note && item.note.trim()) {
-        const noteDiv = document.createElement('div');
-        noteDiv.className = 'trans-note';
-        noteDiv.textContent = `💡 ${item.note.trim()}`;
-        card.appendChild(noteDiv);
+      const finalParsed = parseTaggedStream(result.raw, guessedSrc);
+      if (!finalParsed.translations.length) {
+        throw new Error('Nie udało się odczytać odpowiedzi modelu. Spróbuj ponownie.');
       }
 
-      // Optional alternative variant with its own 1-tap Copy button
-      if (item.alternative && item.alternative.trim()) {
-        const altBox = document.createElement('div');
-        altBox.className = 'trans-alt-box';
+      const finalEntry = {
+        id: `tr-${Date.now()}`,
+        source: baseSource,
+        detected_language: finalParsed.detected_language,
+        tone: state.tone,
+        favorite: false,
+        elapsedMs: result.ttfbMs || result.totalMs,
+        totalMs: result.totalMs,
+        createdAt: Date.now(),
+        translations: finalParsed.translations
+      };
 
-        const altText = document.createElement('div');
-        altText.className = 'trans-alt-text';
-        const strong = document.createElement('strong');
-        strong.textContent = item.alternative.trim();
-        altText.append('Wariant: ', strong);
+      state.currentEntry = finalEntry;
+      upsertHistory(finalEntry);
 
-        const altBtn = document.createElement('button');
-        altBtn.type = 'button';
-        altBtn.className = 'copy-alt-btn';
-        altBtn.textContent = 'Kopiuj wariant';
-        altBtn.addEventListener('click', () => copyToClipboard(item.alternative.trim(), altBtn, 'Skopiowano ✓'));
+      el.speedBadge.textContent = `${(finalEntry.elapsedMs / 1000).toFixed(2)}s ⚡`;
+      el.speedBadge.classList.add('fast');
+      renderSheets(finalEntry, null);
 
-        altBox.append(altText, altBtn);
-        card.appendChild(altBox);
+      if (customRefineInstruction) {
+        el.refineInput.value = '';
+        el.refineStrip.classList.add('hidden');
       }
-
-      el.cardsContainer.appendChild(card);
-    });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      el.errorNotice.textContent = err.message || 'Błąd połączenia z Gemini API.';
+      el.errorNotice.classList.remove('hidden');
+    } finally {
+      if (state.activeAbort === abortCtrl) {
+        state.activeAbort = null;
+        setBusyUI(false);
+      }
+    }
   }
 
   function saveHistory() {
     localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(state.history));
-    updateHistoryCounters();
+    updateHistoryCounts();
   }
 
   function loadHistory() {
@@ -727,9 +943,7 @@
       const raw = localStorage.getItem(STORAGE_KEYS.HISTORY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          state.history = parsed;
-        }
+        if (Array.isArray(parsed)) state.history = parsed;
       }
     } catch (_) {
       state.history = [];
@@ -742,38 +956,33 @@
     }
 
     state.currentEntry = state.history[0] || STARTER_EXAMPLES[0];
-    updateHistoryCounters();
+    updateHistoryCounts();
   }
 
-  function upsertHistoryEntry(entry) {
-    // Avoid consecutive duplicates of exact same source + tone
-    const existingIdx = state.history.findIndex(
-      (h) => h.source.trim().toLowerCase() === entry.source.trim().toLowerCase() && !h.isStarter
+  function upsertHistory(entry) {
+    const dupIdx = state.history.findIndex(
+      (h) => !h.isStarter && h.source.trim().toLowerCase() === entry.source.trim().toLowerCase() && h.tone === entry.tone
     );
-    if (existingIdx !== -1) {
-      entry.favorite = state.history[existingIdx].favorite;
-      state.history.splice(existingIdx, 1);
+    if (dupIdx !== -1) {
+      entry.favorite = state.history[dupIdx].favorite;
+      state.history.splice(dupIdx, 1);
     }
     state.history.unshift(entry);
-    if (state.history.length > 300) {
-      state.history = state.history.slice(0, 300);
-    }
+    if (state.history.length > 300) state.history = state.history.slice(0, 300);
     saveHistory();
-    renderHistory();
   }
 
-  function updateHistoryCounters() {
+  function updateHistoryCounts() {
     const total = state.history.length;
     const favs = state.history.filter((h) => h.favorite).length;
-    el.historyBadge.textContent = String(total);
+    el.historyCount.textContent = String(total);
     el.countAll.textContent = `(${total})`;
     el.countFav.textContent = `(${favs})`;
   }
 
-  function formatTimestamp(ts) {
+  function formatDate(ts) {
     try {
-      const d = new Date(ts);
-      return d.toLocaleString('pl-PL', {
+      return new Date(ts).toLocaleString('pl-PL', {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',
@@ -784,223 +993,154 @@
     }
   }
 
-  function renderHistory() {
-    updateHistoryCounters();
+  function renderHistoryList() {
+    updateHistoryCounts();
     const q = state.historyQuery.trim().toLowerCase();
-    const filtered = state.history.filter((item) => {
+    const items = state.history.filter((item) => {
       if (state.historyFilter === 'fav' && !item.favorite) return false;
       if (!q) return true;
       if (item.source.toLowerCase().includes(q)) return true;
-      return (item.translations || []).some(
-        (t) =>
-          (t.text && t.text.toLowerCase().includes(q)) ||
-          (t.note && t.note.toLowerCase().includes(q))
-      );
+      return (item.translations || []).some((t) => (t.text || '').toLowerCase().includes(q));
     });
 
     el.historyList.innerHTML = '';
 
-    if (filtered.length === 0) {
+    if (!items.length) {
       const empty = document.createElement('div');
-      empty.className = 'empty-state';
+      empty.className = 'hist-empty';
       empty.textContent = q
-        ? 'Brak wyników pasujących do wyszukiwania.'
+        ? 'Brak pasujących wpisów w archiwum.'
         : state.historyFilter === 'fav'
-          ? 'Nie masz jeszcze zapisanych ulubionych tłumaczeń (kliknij ★ przy wyniku).'
-          : 'Historia tłumaczeń jest pusta.';
+          ? 'Brak ulubionych tłumaczeń (oznacz gwiazdką ☆ przy wyniku).'
+          : 'Archiwum tłumaczeń jest puste.';
       el.historyList.appendChild(empty);
       return;
     }
 
-    filtered.forEach((item) => {
+    items.forEach((item) => {
       const card = document.createElement('div');
-      card.className = 'history-item';
+      card.className = 'hist-card';
 
       const top = document.createElement('div');
-      top.className = 'history-item-top';
+      top.className = 'hist-top';
 
-      const srcMeta = LANG_META[item.detected_language] || LANG_META.pl;
-      const timeSpan = document.createElement('span');
-      timeSpan.className = 'history-time';
-      timeSpan.textContent = `${srcMeta.flag} ${formatTimestamp(item.createdAt)}${item.isStarter ? ' • przykład' : ''}`;
+      const srcShort = LANG_META[item.detected_language]?.short || 'PL';
+      const metaSpan = document.createElement('span');
+      metaSpan.textContent = `${srcShort} • ${formatDate(item.createdAt)}`;
 
-      const btns = document.createElement('div');
-      btns.className = 'history-item-btns';
+      const actions = document.createElement('div');
+      actions.className = 'hist-actions';
 
-      // Open in main view button
-      const loadBtn = document.createElement('button');
-      loadBtn.type = 'button';
-      loadBtn.className = 'hist-icon-btn';
-      loadBtn.title = 'Wczytaj na główny ekran';
-      loadBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><path d="M21 3l-7 7"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>`;
-      loadBtn.addEventListener('click', () => {
-        state.currentEntry = item;
-        el.sourceInput.value = item.source;
-        autoResizeTextarea();
-        renderCurrentEntry();
-        switchTab('translate');
-      });
-
-      // Favorite toggle
       const favBtn = document.createElement('button');
       favBtn.type = 'button';
-      favBtn.className = `hist-icon-btn ${item.favorite ? 'fav' : ''}`;
-      favBtn.title = 'Ulubione';
+      favBtn.className = `hist-mini-btn ${item.favorite ? 'fav-on' : ''}`;
       favBtn.textContent = item.favorite ? '★' : '☆';
       favBtn.addEventListener('click', () => {
         item.favorite = !item.favorite;
         saveHistory();
-        renderHistory();
-        if (state.currentEntry && state.currentEntry.id === item.id) {
-          renderCurrentEntry();
-        }
+        renderHistoryList();
+        if (state.currentEntry?.id === item.id) renderSheets(state.currentEntry, null);
       });
 
-      // Delete item
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'hist-icon-btn';
-      delBtn.title = 'Usuń z historii';
-      delBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>`;
+      delBtn.className = 'hist-mini-btn';
+      delBtn.textContent = 'Usuń';
       delBtn.addEventListener('click', () => {
         state.history = state.history.filter((h) => h.id !== item.id);
         saveHistory();
-        renderHistory();
+        renderHistoryList();
       });
 
-      btns.append(loadBtn, favBtn, delBtn);
-      top.append(timeSpan, btns);
+      actions.append(favBtn, delBtn);
+      top.append(metaSpan, actions);
 
       const srcDiv = document.createElement('div');
-      srcDiv.className = 'history-source';
-      srcDiv.textContent = item.source;
+      srcDiv.className = 'hist-source';
+      srcDiv.textContent = `„${item.source}”`;
       srcDiv.addEventListener('click', () => {
         state.currentEntry = item;
         el.sourceInput.value = item.source;
-        autoResizeTextarea();
-        renderCurrentEntry();
-        switchTab('translate');
+        syncComposerHeight();
+        renderSheets(item, null);
+        closeHistory();
       });
 
-      const transWrap = document.createElement('div');
-      transWrap.className = 'history-translations';
+      const rows = document.createElement('div');
+      rows.className = 'hist-rows';
 
       (item.translations || []).forEach((t) => {
-        const meta = LANG_META[t.lang] || { flag: '🌐', short: t.lang.toUpperCase() };
         const row = document.createElement('div');
-        row.className = 'history-trans-row';
+        row.className = 'hist-row';
+        const shortCode = LANG_META[t.lang]?.short || t.lang.toUpperCase();
 
         const txt = document.createElement('div');
-        txt.className = 'history-trans-text';
-        txt.textContent = `${meta.flag} ${t.text}`;
+        txt.className = 'hist-row-text';
+        txt.textContent = t.text;
 
         const cp = document.createElement('button');
         cp.type = 'button';
-        cp.className = 'hist-copy-chip';
-        cp.textContent = `Kopiuj ${meta.short}`;
-        cp.addEventListener('click', () => copyToClipboard(t.text, cp, '✓'));
+        cp.className = 'hist-copy-pill';
+        cp.textContent = `Kopiuj ${shortCode}`;
+
+        txt.addEventListener('click', () => copyToClipboard(t.text, cp));
+        cp.addEventListener('click', () => copyToClipboard(t.text, cp));
 
         row.append(txt, cp);
-        transWrap.appendChild(row);
+        rows.appendChild(row);
       });
 
-      card.append(top, srcDiv, transWrap);
+      card.append(top, srcDiv, rows);
       el.historyList.appendChild(card);
     });
-  }
-
-  async function handleTranslate() {
-    const text = el.sourceInput.value.trim();
-    if (!text || state.isTranslating) {
-      if (!text) {
-        el.sourceInput.focus();
-        showToast('Wpisz lub wklej tekst do tłumaczenia');
-      }
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const result = await callGeminiInteractions(
-        `Przetłumacz poniższą wiadomość naturalnie zgodnie z zasadami:\n\n${text}`,
-        false
-      );
-
-      const entry = {
-        id: `tr-${Date.now()}`,
-        source: text,
-        detected_language: result.detected_language || 'pl',
-        tone: state.tone,
-        favorite: false,
-        createdAt: Date.now(),
-        translations: result.translations
-      };
-
-      state.currentEntry = entry;
-      upsertHistoryEntry(entry);
-      renderCurrentEntry();
-      el.refineInput.value = '';
-    } catch (err) {
-      showError(err.message || 'Nie udało się przetłumaczyć tekstu.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleRefine() {
-    const instruction = el.refineInput.value.trim();
-    if (!instruction || !state.currentEntry || state.isTranslating) return;
-
-    setLoading(true);
-    try {
-      const prompt = [
-        `Oryginalna wiadomość: "${state.currentEntry.source}"`,
-        `Obecne tłumaczenia: ${JSON.stringify(state.currentEntry.translations)}`,
-        `Prośba o korektę / doprecyzowanie: "${instruction}"`,
-        'Zwróć zaktualizowane, naturalne tłumaczenia gotowe do skopiowania.'
-      ].join('\n');
-
-      const result = await callGeminiInteractions(prompt, true);
-
-      const updated = {
-        ...state.currentEntry,
-        id: `tr-${Date.now()}`,
-        isStarter: false,
-        createdAt: Date.now(),
-        detected_language: result.detected_language || state.currentEntry.detected_language,
-        translations: result.translations
-      };
-
-      state.currentEntry = updated;
-      upsertHistoryEntry(updated);
-      renderCurrentEntry();
-      el.refineInput.value = '';
-      showToast('Zaktualizowano tłumaczenie ✨');
-    } catch (err) {
-      showError(err.message || 'Nie udało się poprawić tłumaczenia.');
-    } finally {
-      setLoading(false);
-    }
   }
 
   function applyTheme(theme) {
     state.theme = theme;
     el.html.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_KEYS.THEME, theme);
-    el.themeIconSun.classList.toggle('hidden', theme === 'light');
-    el.themeIconMoon.classList.toggle('hidden', theme === 'dark');
+    el.iconMoon.classList.toggle('hidden', theme === 'dark');
+    el.iconSun.classList.toggle('hidden', theme === 'light');
+    if (el.metaThemeColor) {
+      el.metaThemeColor.setAttribute('content', theme === 'dark' ? '#11100F' : '#F5F2EB');
+    }
   }
 
-  function updateApiStatusUI() {
-    const hasKey = Boolean(state.apiKey && state.apiKey.trim().length > 10);
-    el.apiStatusDot.classList.toggle('ready', hasKey);
-    el.apiSetupBanner.classList.toggle('hidden', hasKey);
-    el.activeModelBadge.textContent = MODEL_LABELS[state.model] || 'Helium';
+  function updateApiIndicators() {
+    const ready = Boolean(state.apiKey && state.apiKey.length > 10);
+    el.apiStatusDot.classList.toggle('ready', ready);
+    el.setupCallout.classList.toggle('hidden', ready);
+  }
+
+  function syncComposerHeight() {
+    const ta = el.sourceInput;
+    const val = ta.value;
+    // Toggle clear button BEFORE measuring scrollHeight so textarea width is accurate!
+    el.clearBtn.classList.toggle('hidden', val.length === 0);
+    ta.style.height = 'auto';
+    const nextH = Math.min(ta.scrollHeight, 132);
+    ta.style.height = `${nextH}px`;
+    ta.style.overflowY = ta.scrollHeight > 132 ? 'auto' : 'hidden';
+
+    const g = guessSourceLang(val);
+    if (g === 'pl') el.detectedHint.textContent = 'PL → NO·EN';
+    else if (g === 'no') el.detectedHint.textContent = 'NO → PL·EN';
+    else if (g === 'en') el.detectedHint.textContent = 'EN → PL·NO';
+    else el.detectedHint.textContent = 'PL·NO·EN';
+  }
+
+  function openHistory() {
+    renderHistoryList();
+    el.historyDrawer.classList.remove('hidden');
+  }
+
+  function closeHistory() {
+    el.historyDrawer.classList.add('hidden');
   }
 
   function openSettings() {
     el.apiKeyInput.value = state.apiKey;
-    el.modelSelect.value = state.model;
+    el.modelSelect.value = state.modelPref;
     el.customPromptInput.value = state.customPrompt;
     el.apiTestStatus.classList.add('hidden');
     el.settingsModal.classList.remove('hidden');
@@ -1010,20 +1150,15 @@
     el.settingsModal.classList.add('hidden');
   }
 
-  function switchTab(tabName) {
-    el.navTabs.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
-    });
-    el.tabTranslate.classList.toggle('active', tabName === 'translate');
-    el.tabHistory.classList.toggle('active', tabName === 'history');
-    if (tabName === 'history') {
-      renderHistory();
-    }
-  }
-
   function bindEvents() {
     el.themeBtn.addEventListener('click', () => {
-      applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      applyTheme(state.theme === 'light' ? 'dark' : 'light');
+    });
+
+    el.openHistoryBtn.addEventListener('click', openHistory);
+    el.closeHistoryBtn.addEventListener('click', closeHistory);
+    el.historyDrawer.addEventListener('click', (e) => {
+      if (e.target === el.historyDrawer) closeHistory();
     });
 
     el.settingsBtn.addEventListener('click', openSettings);
@@ -1034,144 +1169,166 @@
     });
 
     el.toggleKeyVisBtn.addEventListener('click', () => {
-      const isPw = el.apiKeyInput.type === 'password';
-      el.apiKeyInput.type = isPw ? 'text' : 'password';
-      el.toggleKeyVisBtn.textContent = isPw ? 'Ukryj' : 'Pokaż';
+      const hidden = el.apiKeyInput.type === 'password';
+      el.apiKeyInput.type = hidden ? 'text' : 'password';
+      el.toggleKeyVisBtn.textContent = hidden ? 'Ukryj' : 'Pokaż';
     });
 
     el.saveSettingsBtn.addEventListener('click', () => {
-      state.apiKey = cleanApiKey(el.apiKeyInput.value);
-      el.apiKeyInput.value = state.apiKey;
-      state.model = el.modelSelect.value;
+      const newKey = cleanApiKey(el.apiKeyInput.value);
+      const newPref = el.modelSelect.value;
+      if (newKey !== state.apiKey || newPref !== state.modelPref) {
+        localStorage.removeItem(STORAGE_KEYS.FAST_ROUTE);
+      }
+      state.apiKey = newKey;
+      state.modelPref = newPref;
       state.customPrompt = el.customPromptInput.value.trim();
+
       localStorage.setItem(STORAGE_KEYS.API_KEY, state.apiKey);
-      localStorage.setItem(STORAGE_KEYS.MODEL, state.model);
+      localStorage.setItem(STORAGE_KEYS.MODEL_PREF, state.modelPref);
       localStorage.setItem(STORAGE_KEYS.CUSTOM_PROMPT, state.customPrompt);
-      updateApiStatusUI();
+
+      updateApiIndicators();
       closeSettings();
-      showToast('Zapisano ustawienia ✓');
+      showToast('Zapisano ustawienia');
+
+      // Warm up Fast-Path model cache silently in the background!
+      if (state.apiKey) {
+        resolveFastRoute(state.apiKey).catch(() => {});
+      }
     });
 
     el.testApiBtn.addEventListener('click', async () => {
       state.apiKey = cleanApiKey(el.apiKeyInput.value);
+      state.modelPref = el.modelSelect.value;
       el.apiKeyInput.value = state.apiKey;
-      state.model = el.modelSelect.value;
+      localStorage.removeItem(STORAGE_KEYS.FAST_ROUTE);
+
       el.apiTestStatus.classList.remove('hidden');
-      el.apiTestStatus.textContent = '⏳ Sprawdzam połączenie z Gemini...';
+      el.apiTestStatus.textContent = '⏱ Mierzę czas pierwszego słowa i pełnego strumienia...';
       try {
-        const res = await callGeminiInteractions('Dziękuję i pozdrawiam!', false);
-        const sample = res.translations?.[0]?.text || 'OK';
-        el.apiTestStatus.textContent = `✅ Połączono! Przykład: "${sample}"`;
+        // Warm route once, then measure warm streaming speed!
+        await resolveFastRoute(state.apiKey);
+        const res = await streamTranslation('Dziękuję za wiadomość, odezwę się jutro!', null);
+        const parsed = parseTaggedStream(res.raw, 'pl');
+        const sample = parsed.translations[0]?.text || 'OK';
         localStorage.setItem(STORAGE_KEYS.API_KEY, state.apiKey);
-        localStorage.setItem(STORAGE_KEYS.MODEL, state.model);
-        updateApiStatusUI();
+        localStorage.setItem(STORAGE_KEYS.MODEL_PREF, state.modelPref);
+        updateApiIndicators();
+        el.apiTestStatus.textContent = `⚡ Pierwsze słowa: ${(res.ttfbMs / 1000).toFixed(2)}s • Całość: ${(res.totalMs / 1000).toFixed(2)}s (${res.model}) — „${sample}”`;
       } catch (err) {
         el.apiTestStatus.textContent = `❌ Błąd: ${err.message}`;
       }
     });
 
-    el.toneChips.forEach((chip) => {
-      chip.classList.toggle('active', chip.dataset.tone === state.tone);
-      chip.addEventListener('click', () => {
-        state.tone = chip.dataset.tone;
+    el.toneBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tone === state.tone);
+      btn.addEventListener('click', () => {
+        const nextTone = btn.dataset.tone;
+        if (state.tone === nextTone) return;
+        state.tone = nextTone;
         localStorage.setItem(STORAGE_KEYS.TONE, state.tone);
-        el.toneChips.forEach((c) => c.classList.toggle('active', c.dataset.tone === state.tone));
+        el.toneBtns.forEach((b) => b.classList.toggle('active', b.dataset.tone === state.tone));
+        // If there is active text in input, re-translate immediately in the new tone!
+        if (el.sourceInput.value.trim() && state.apiKey) {
+          runTranslation();
+        }
       });
     });
 
-    el.sourceInput.addEventListener('input', autoResizeTextarea);
+    el.sourceInput.addEventListener('input', syncComposerHeight);
+
+    // Pressing "Send/Return" on iPhone keyboard translates right away (Shift+Enter inserts newline)
     el.sourceInput.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        handleTranslate();
+        runTranslation();
       }
+    });
+
+    el.clearBtn.addEventListener('click', () => {
+      el.sourceInput.value = '';
+      syncComposerHeight();
+      el.sourceInput.focus();
     });
 
     el.pasteBtn.addEventListener('click', async () => {
       try {
-        const clip = await navigator.clipboard.readText();
-        if (clip) {
-          el.sourceInput.value = clip;
-          autoResizeTextarea();
-          showToast('Wklejono ze schowka');
+        const txt = await navigator.clipboard.readText();
+        if (txt && txt.trim()) {
+          el.sourceInput.value = txt.trim();
+          syncComposerHeight();
+          if (state.apiKey) {
+            runTranslation();
+          } else {
+            showToast('Wklejono ze schowka');
+          }
         } else {
           el.sourceInput.focus();
           showToast('Schowek jest pusty');
         }
       } catch (_) {
         el.sourceInput.focus();
-        showToast('Przytrzymaj pole tekstowe i wybierz „Wklej”');
+        showToast('Stuknij w pole i wybierz „Wklej”');
       }
     });
 
-    el.clearInputBtn.addEventListener('click', () => {
-      el.sourceInput.value = '';
-      autoResizeTextarea();
-      el.sourceInput.focus();
-    });
-
-    el.translateBtn.addEventListener('click', handleTranslate);
-
-    el.refineBtn.addEventListener('click', handleRefine);
-    el.refineInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        handleRefine();
-      }
-    });
+    el.translateBtn.addEventListener('click', () => runTranslation());
 
     el.favCurrentBtn.addEventListener('click', () => {
       if (!state.currentEntry) return;
       state.currentEntry.favorite = !state.currentEntry.favorite;
       const idx = state.history.findIndex((h) => h.id === state.currentEntry.id);
-      if (idx !== -1) {
-        state.history[idx].favorite = state.currentEntry.favorite;
-      } else {
-        state.history.unshift(state.currentEntry);
-      }
+      if (idx !== -1) state.history[idx].favorite = state.currentEntry.favorite;
+      else state.history.unshift(state.currentEntry);
       saveHistory();
-      renderCurrentEntry();
-      showToast(state.currentEntry.favorite ? 'Dodano do ulubionych ★' : 'Usunięto z ulubionych');
+      renderSheets(state.currentEntry, null);
+      showToast(state.currentEntry.favorite ? '★ Dodano do ulubionych' : 'Usunięto z ulubionych');
     });
 
-    el.copyBothBtn.addEventListener('click', () => {
-      if (!state.currentEntry) return;
-      const combined = state.currentEntry.translations
-        .map((t) => {
-          const meta = LANG_META[t.lang] || { name: t.lang.toUpperCase() };
-          return `${meta.name}:\n${t.text}`;
-        })
-        .join('\n\n');
-      copyToClipboard(combined, el.copyBothBtn, 'Skopiowano oba ✓');
+    el.refineToggleBtn.addEventListener('click', () => {
+      el.refineStrip.classList.toggle('hidden');
+      if (!el.refineStrip.classList.contains('hidden')) {
+        el.refineInput.focus();
+      }
     });
 
-    el.navTabs.forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    el.refineSendBtn.addEventListener('click', () => {
+      const val = el.refineInput.value.trim();
+      if (val) runTranslation(val);
+    });
+
+    el.refineInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const val = el.refineInput.value.trim();
+        if (val) runTranslation(val);
+      }
     });
 
     el.historySearch.addEventListener('input', () => {
       state.historyQuery = el.historySearch.value;
-      renderHistory();
+      renderHistoryList();
     });
 
-    el.filterPills.forEach((pill) => {
-      pill.addEventListener('click', () => {
-        state.historyFilter = pill.dataset.filter;
-        el.filterPills.forEach((p) => p.classList.toggle('active', p.dataset.filter === state.historyFilter));
-        renderHistory();
+    el.filterBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.historyFilter = btn.dataset.filter;
+        el.filterBtns.forEach((b) => b.classList.toggle('active', b.dataset.filter === state.historyFilter));
+        renderHistoryList();
       });
     });
 
     el.clearHistoryBtn.addEventListener('click', () => {
-      const favCount = state.history.filter((h) => h.favorite).length;
-      const msg = favCount > 0
-        ? 'Wyczyścić historię? (Twoje ★ Ulubione zostaną zachowane)'
-        : 'Czy na pewno wyczyścić całą historię tłumaczeń?';
+      const hasFav = state.history.some((h) => h.favorite);
+      const msg = hasFav
+        ? 'Wyczyścić historię? (Wpisy ★ Ulubione zostaną zachowane)'
+        : 'Wyczyścić całą historię tłumaczeń?';
       if (!window.confirm(msg)) return;
       state.history = state.history.filter((h) => h.favorite);
       saveHistory();
-      renderHistory();
-      showToast('Historia wyczyszczona');
+      renderHistoryList();
+      showToast('Archiwum wyczyszczone');
     });
 
     el.exportHistoryBtn.addEventListener('click', () => {
@@ -1179,33 +1336,31 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `tlumacz-historia-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `tlumacz-archiwum-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('Wyeksportowano historię');
+      showToast('Pobrano kopię JSON');
     });
 
     el.importHistoryInput.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
       try {
-        const txt = await file.text();
-        const imported = JSON.parse(txt);
-        if (!Array.isArray(imported)) throw new Error('Nieprawidłowy plik JSON');
-        const existingIds = new Set(state.history.map((h) => h.id));
-        let added = 0;
-        imported.forEach((item) => {
-          if (item && item.source && Array.isArray(item.translations) && !existingIds.has(item.id)) {
-            state.history.push(item);
-            added++;
+        const parsed = JSON.parse(await file.text());
+        if (!Array.isArray(parsed)) throw new Error('Nieprawidłowy plik JSON');
+        const ids = new Set(state.history.map((h) => h.id));
+        let count = 0;
+        parsed.forEach((it) => {
+          if (it?.source && Array.isArray(it?.translations) && !ids.has(it.id)) {
+            state.history.push(it);
+            count++;
           }
         });
         state.history.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         saveHistory();
-        renderHistory();
-        showToast(`Zaimportowano ${added} wpisów ✓`);
+        showToast(`Zaimportowano ${count} wpisów`);
       } catch (err) {
-        showToast(`Błąd importu: ${err.message}`);
+        showToast(`Błąd: ${err.message}`);
       } finally {
         e.target.value = '';
       }
@@ -1215,14 +1370,19 @@
   function init() {
     applyTheme(state.theme);
     loadHistory();
-    updateApiStatusUI();
-    renderCurrentEntry();
+    updateApiIndicators();
+    renderSheets(state.currentEntry, null);
     bindEvents();
+
+    // Pre-warm Fast-Path route in the background on app open so the 1st translation is already instant!
+    if (state.apiKey) {
+      resolveFastRoute(state.apiKey).catch(() => {});
+    }
 
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker
-          .register('./sw.js?v=4')
+          .register('./sw.js?v=5')
           .then((reg) => reg.update())
           .catch(() => {});
       });
