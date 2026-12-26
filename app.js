@@ -701,8 +701,10 @@
 
         sheet.append(top, body, nuanceBox, footer);
 
-        // Whole card 1-tap copy!
+        // Whole card 1-tap copy (unless user actively highlighted a substring manually)
         sheet.addEventListener('click', () => {
+          const sel = window.getSelection ? window.getSelection().toString().trim() : '';
+          if (sel.length > 0) return;
           const currentTxt = sheet.dataset.cleanText || '';
           if (!currentTxt) return;
           copyToClipboard(currentTxt, copyPill, sheet);
@@ -1151,6 +1153,15 @@
   }
 
   function bindEvents() {
+    // Force 100% plain-text clipboard on any manual iOS selection copy (strips HTML/fonts/colors)
+    document.addEventListener('copy', (e) => {
+      const sel = window.getSelection ? window.getSelection().toString() : '';
+      if (sel && e.clipboardData) {
+        e.clipboardData.setData('text/plain', sel);
+        e.preventDefault();
+      }
+    });
+
     el.themeBtn.addEventListener('click', () => {
       applyTheme(state.theme === 'light' ? 'dark' : 'light');
     });
@@ -1382,7 +1393,7 @@
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker
-          .register('./sw.js?v=5')
+          .register('./sw.js?v=5.1')
           .then((reg) => reg.update())
           .catch(() => {});
       });

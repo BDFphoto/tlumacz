@@ -433,36 +433,40 @@ button, input, textarea, select {
   color: #FFFFFF;
 }
 
-/* Editorial Serif Body */
+/* Native iOS SMS / iMessage Typography (SF Pro Text) */
 .sheet-translation-body {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
+  font-weight: 400;
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.012em;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .sheet-translation-body.size-xl {
-  font-size: 24px;
-  line-height: 1.32;
+  font-size: 22px;
+  line-height: 1.34;
+  letter-spacing: -0.016em;
 }
 
 .sheet-translation-body.size-lg {
-  font-size: 20px;
-  line-height: 1.38;
+  font-size: 18.5px;
+  line-height: 1.4;
 }
 
 .sheet-translation-body.size-md {
-  font-size: 17.5px;
+  font-size: 17px;
   line-height: 1.44;
 }
 
 .secondary-sheet .sheet-translation-body.size-xl {
-  font-size: 21px;
+  font-size: 20px;
 }
 
 .secondary-sheet .sheet-translation-body.size-lg {
-  font-size: 18px;
+  font-size: 17.5px;
 }
 
 .secondary-sheet .sheet-translation-body.size-md {
@@ -509,9 +513,9 @@ button, input, textarea, select {
 }
 
 .sheet-alt-copy {
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--ink);
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
 }
 
 .sheet-alt-btn {
@@ -904,9 +908,9 @@ button, input, textarea, select {
 }
 
 .hist-row-text {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.38;
+  line-height: 1.4;
   color: var(--ink);
   flex: 1;
   cursor: pointer;
